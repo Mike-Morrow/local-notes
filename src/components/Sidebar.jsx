@@ -1,7 +1,10 @@
 // Sidebar tree that mirrors the vault on disk:
 //   📁 folders — click to expand/collapse; hover for "new page here", ⋯ for subfolder/rename/delete
 //   📄 pages   — click to open; ⋯ for "add sub-page" / delete
+// Rows are real links: ⌘-click / middle-click / ⇧-click / right-click open them in a new tab or
+// window (a folder opens as a page listing its contents).
 import { useEffect, useRef, useState } from 'react';
+import { folderHash, isPlainClick, openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { findChain } from '../paths.js';
 
 const STORAGE_KEY = 'local-notes:expanded';
@@ -117,7 +120,8 @@ export default function Sidebar({
   // Always reveal the open page in the tree.
   useEffect(() => {
     if (!currentPath) return;
-    const chain = findChain(nodes, currentPath).slice(0, -1);
+    const target = currentPath.endsWith('/') ? currentPath.slice(0, -1) : currentPath;
+    const chain = findChain(nodes, target).slice(0, -1);
     if (chain.some((n) => !expanded.has(n.path))) expand(...chain.map((n) => n.path));
   }, [currentPath, nodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -153,7 +157,10 @@ export default function Sidebar({
   );
   const Menu = ({ items }) => (
     <div className="tree-menu" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-      {items.map(([label, fn, danger]) => (
+      {items.map(([label, fn, danger], i) =>
+        label === '-' ? (
+          <div key={`sep${i}`} className="tree-menu-sep" />
+        ) : (
         <button
           key={label}
           className={danger ? 'danger' : ''}
@@ -164,7 +171,8 @@ export default function Sidebar({
         >
           {label}
         </button>
-      ))}
+        ),
+      )}
     </div>
   );
 
@@ -174,19 +182,35 @@ export default function Sidebar({
       const open = expanded.has(node.path);
       return (
         <div key={node.path}>
-          <div className="tree-row is-folder" style={pad} onClick={() => toggle(node.path)} title={node.path}>
-            <span className={`tree-chevron${open ? ' open' : ''}`}>{Icon.chevron}</span>
-            <span className="tree-icon">{open ? Icon.folderOpen : Icon.folder}</span>
+          <div className={`tree-row is-folder${currentPath === `${node.path}/` ? ' active' : ''}`} style={pad}>
             {renaming === node.path ? (
-              <RenameInput
-                initial={node.title}
-                onDone={(v) => {
-                  setRenaming(null);
-                  if (v != null && v.trim() && v.trim() !== node.title) onRenameFolder(node.path, v.trim());
-                }}
-              />
+              <span className="tree-link">
+                <span className={`tree-chevron${open ? ' open' : ''}`}>{Icon.chevron}</span>
+                <span className="tree-icon">{open ? Icon.folderOpen : Icon.folder}</span>
+                <RenameInput
+                  initial={node.title}
+                  onDone={(v) => {
+                    setRenaming(null);
+                    if (v != null && v.trim() && v.trim() !== node.title) onRenameFolder(node.path, v.trim());
+                  }}
+                />
+              </span>
             ) : (
-              <span className="tree-title">{node.title}</span>
+              <a
+                className="tree-link"
+                href={folderHash(node.path)}
+                title={node.path}
+                draggable={false}
+                onClick={(e) => {
+                  if (!isPlainClick(e)) return; // browser opens it in a new tab/window
+                  e.preventDefault();
+                  toggle(node.path);
+                }}
+              >
+                <span className={`tree-chevron${open ? ' open' : ''}`}>{Icon.chevron}</span>
+                <span className="tree-icon">{open ? Icon.folderOpen : Icon.folder}</span>
+                <span className="tree-title">{node.title}</span>
+              </a>
             )}
             <span className="tree-actions">
               <MenuButton path={node.path} />
@@ -203,9 +227,13 @@ export default function Sidebar({
             {menu === node.path && (
               <Menu
                 items={[
+                  ['Open in new tab', () => openInNewTab(folderHash(node.path))],
+                  ['Open in new window', () => openInNewWindow(folderHash(node.path))],
+                  ['-'],
                   ['New page', () => newPage(node.path)],
                   ['New folder', () => newFolder(node.path)],
                   ['Rename', () => setRenaming(node.path)],
+                  ['-'],
                   ['Delete folder', () => onDeleteFolder(node.path), true],
                 ]}
               />
@@ -226,22 +254,33 @@ export default function Sidebar({
     }
     return (
       <div key={node.path}>
-        <div
-          className={`tree-row is-page${node.path === currentPath ? ' active' : ''}`}
-          style={pad}
-          onClick={() => onOpen(node.path)}
-          title={node.path}
-        >
-          <span className="tree-chevron spacer" />
-          <span className="tree-icon">{Icon.page}</span>
-          <span className="tree-title">{node.title}</span>
+        <div className={`tree-row is-page${node.path === currentPath ? ' active' : ''}`} style={pad}>
+          <a
+            className="tree-link"
+            href={pageHash(node.path)}
+            title={node.path}
+            draggable={false}
+            onClick={(e) => {
+              if (!isPlainClick(e)) return; // browser opens it in a new tab/window
+              e.preventDefault();
+              onOpen(node.path);
+            }}
+          >
+            <span className="tree-chevron spacer" />
+            <span className="tree-icon">{Icon.page}</span>
+            <span className="tree-title">{node.title}</span>
+          </a>
           <span className="tree-actions">
             <MenuButton path={node.path} />
           </span>
           {menu === node.path && (
             <Menu
               items={[
+                ['Open in new tab', () => openInNewTab(pageHash(node.path))],
+                ['Open in new window', () => openInNewWindow(pageHash(node.path))],
+                ['-'],
                 ['Add sub-page', () => onAddSubpage(node.path)],
+                ['-'],
                 ['Delete page', () => onDeletePage(node.path), true],
               ]}
             />

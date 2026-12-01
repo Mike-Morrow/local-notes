@@ -102,6 +102,28 @@ open.
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
 (see [How your notes are stored](#how-your-notes-are-stored)).
 
+### Tabs and windows
+
+Pages and folders are ordinary links, so the usual browser gestures work everywhere — the
+sidebar, breadcrumbs, folder pages and page links inside notes:
+
+| Gesture | Opens |
+|---|---|
+| Click | here, in the current tab (clicking a folder in the sidebar expands it) |
+| ⌘-click / Ctrl-click, or middle-click | in a new tab |
+| ⌘⇧-click | in a new tab, and switches to it |
+| ⇧-click | in a new window |
+| Right-click | the browser's menu: *Open link in new tab / new window / incognito* |
+| **⋯** menu → Open in new tab / Open in new window | same, from the sidebar |
+
+A folder opened on its own shows a page listing what's inside, with New page / New folder
+buttons. Each tab is titled after its page, so they're easy to tell apart.
+
+Tabs keep each other up to date: edits, renames and deletions made in one tab (or in Obsidian)
+show up in the others within a couple of seconds. If the same note is edited in two places at
+once, the app never silently overwrites: the tab that's behind shows a banner to **Keep my
+version** or **Load the other version**.
+
 ### Writing and formatting
 
 - **Toolbar** (under the top bar): undo/redo, text style (normal, heading 1–3), bold, italic,

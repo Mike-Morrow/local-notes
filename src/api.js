@@ -1,12 +1,22 @@
+// Identifies this browser tab, so the server can tell other tabs what this one changed.
+// (Kept in memory, not sessionStorage, so a duplicated tab gets its own id.)
+export const CLIENT_ID = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+
 async function req(method, url, body, { keepalive } = {}) {
+  const headers = { 'X-Client-Id': CLIENT_ID };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(url, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     keepalive,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) {
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 const q = (p) => encodeURIComponent(p);
@@ -17,9 +27,10 @@ export const api = {
   openVault: (path, create = false) => req('POST', '/api/vault/open', { path, create }),
   listDir: (path) => req('GET', `/api/fs/list${path ? `?path=${q(path)}` : ''}`),
   tree: () => req('GET', '/api/tree'),
-  changes: (since) => req('GET', `/api/changes${since != null ? `?since=${since}` : ''}`),
+  changes: (since) => req('GET', `/api/changes?client=${CLIENT_ID}${since != null ? `&since=${since}` : ''}`),
   getPage: (path) => req('GET', `/api/page?path=${q(path)}`),
-  savePage: (path, body, keepalive = false) => req('PUT', '/api/page', { path, body }, { keepalive }),
+  savePage: (path, body, { keepalive = false, base = null, force = false } = {}) =>
+    req('PUT', '/api/page', { path, body, base, force }, { keepalive }),
   createPage: (parent, title, linkInParent = false, folder = null) => req('POST', '/api/page', { parent, title, linkInParent, folder }),
   createFolder: (parent, name) => req('POST', '/api/folder', { parent, name }),
   renameFolder: (path, name) => req('POST', '/api/folder/rename', { path, name }),
@@ -29,7 +40,11 @@ export const api = {
   async uploadAttachment(file) {
     const res = await fetch('/api/attachments', {
       method: 'POST',
-      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name || '') },
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Filename': encodeURIComponent(file.name || ''),
+        'X-Client-Id': CLIENT_ID,
+      },
       body: file,
     });
     const data = await res.json().catch(() => ({}));

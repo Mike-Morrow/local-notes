@@ -112,6 +112,8 @@ const normRel = (p) => {
   return n === '.' || n.startsWith('..') ? null : n;
 };
 
+const bodyVersion = (body) => crypto.createHash('sha1').update(String(body ?? '')).digest('hex').slice(0, 16);
+
 const PEN = '.trash/attachments';
 const PEN_DAYS = 7;
 
@@ -314,10 +316,12 @@ export class Vault {
       exists = false;
     }
     const { body } = splitFrontMatter(text);
-    return { path: rel, title: posix.basename(rel).replace(/\.md$/i, ''), body, exists };
+    return { path: rel, title: posix.basename(rel).replace(/\.md$/i, ''), body, exists, version: bodyVersion(body) };
   }
 
-  async savePage(rel, body) {
+  // `base` is the version the editor started from; if the file changed since (another tab,
+  // Obsidian…), refuse with 409 instead of overwriting, unless `force` is set.
+  async savePage(rel, body, { base = null, force = false } = {}) {
     const abs = this.pageAbs(rel);
     let fm = null;
     let oldBody = '';
@@ -329,12 +333,16 @@ export class Vault {
       if (e.code !== 'ENOENT') throw e;
     }
     const next = String(body ?? '');
+    if (base && !force && bodyVersion(oldBody) !== base && oldBody !== next) {
+      throw new HttpError(409, 'This page was changed somewhere else');
+    }
     await this.writeAtomic(abs, buildFile(fm, next));
     try {
       await this.syncImages(rel, oldBody, next);
     } catch (e) {
       console.warn('[local-notes] image cleanup skipped:', e.message);
     }
+    return { version: bodyVersion(next) };
   }
 
   // The shortest [[link]] that still points at this page unambiguously (Obsidian's default).
@@ -358,12 +366,13 @@ export class Vault {
       await this.writeAtomic(this.abs(noteRel), rebaseRelativeLinks(text, dirOf(leafRel), folderRel));
       this.noteWrite(leafAbs);
       await fs.unlink(leafAbs);
-      await this.rewriteLinks(leafRel, noteRel, null, null);
+      this.lastTouched = await this.rewriteLinks(leafRel, noteRel, null, null);
     }
     return noteRel;
   }
 
   async createPage(parent, title, linkInParent = false, folder = null) {
+    const touched = [];
     let dir = '';
     let parentPath = parent || null;
     if (folder && !parent) {
@@ -373,7 +382,11 @@ export class Vault {
     }
     if (parent) {
       this.pageAbs(parent);
-      if (!isFolderNote(parent)) parentPath = await this.makeFolderPage(parent);
+      if (!isFolderNote(parent)) {
+        this.lastTouched = [];
+        parentPath = await this.makeFolderPage(parent);
+        touched.push(parentPath, ...this.lastTouched);
+      }
       dir = childDirOf(parentPath);
     }
     const base = sanitizeTitle(title) || 'Untitled';
@@ -397,8 +410,9 @@ export class Vault {
       const p = await this.readPage(parentPath);
       const body = p.body.replace(/\s*$/, '');
       await this.savePage(parentPath, `${body ? `${body}\n\n` : ''}[[${target}]]\n`);
+      touched.push(parentPath);
     }
-    return { path: rel, title: name, parentPath };
+    return { path: rel, title: name, parentPath, touched };
   }
 
   async renamePage(rel, title) {
@@ -420,8 +434,8 @@ export class Vault {
       await this.move(this.abs(oldDir), this.abs(newDir));
       const inner = this.abs(`${newDir}/${posix.basename(oldDir)}.md`);
       if (await this.exists(inner)) await this.move(inner, this.abs(newRel));
-      await this.rewriteLinks(rel, newRel, oldDir, newDir);
-      return { path: newRel, title: clean };
+      const touched = await this.rewriteLinks(rel, newRel, oldDir, newDir);
+      return { path: newRel, title: clean, touched, dirMove: { from: oldDir, to: newDir } };
     }
 
     const dir = dirOf(rel);
@@ -433,8 +447,8 @@ export class Vault {
     const legacyDir = stripMd(rel);
     const hasLegacy = await this.exists(this.abs(legacyDir));
     if (hasLegacy) await this.move(this.abs(legacyDir), this.abs(stripMd(newRel)));
-    await this.rewriteLinks(rel, newRel, hasLegacy ? legacyDir : null, hasLegacy ? stripMd(newRel) : null);
-    return { path: newRel, title: clean };
+    const touched = await this.rewriteLinks(rel, newRel, hasLegacy ? legacyDir : null, hasLegacy ? stripMd(newRel) : null);
+    return { path: newRel, title: clean, touched, dirMove: hasLegacy ? { from: legacyDir, to: stripMd(newRel) } : null };
   }
 
   // Update [[links]] everywhere in the vault after a page (and its sub-pages) moved.
@@ -460,6 +474,7 @@ export class Vault {
       return r == null ? null : r + esc;
     };
     const re = /(!?\[\[)([^\]|#\n]+)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g;
+    const changed = [];
     for (const rel of await this.listMarkdown()) {
       const abs = this.abs(rel);
       const text = await fs.readFile(abs, 'utf8');
@@ -467,8 +482,12 @@ export class Vault {
         const n = map(t);
         return n == null ? m : open + n + rest;
       });
-      if (next !== text) await this.writeAtomic(abs, next);
+      if (next !== text) {
+        await this.writeAtomic(abs, next);
+        changed.push(rel);
+      }
     }
+    return changed;
   }
 
   // Deleted pages go to <vault>/.trash, same as Obsidian's "move to vault trash" option.
@@ -528,8 +547,8 @@ export class Vault {
       newNote = renamed;
       note = { from: oldNote, to: newNote };
     }
-    await this.rewriteLinks(oldNote, newNote, oldDir, newDir);
-    return { path: newDir, note };
+    const touched = await this.rewriteLinks(oldNote, newNote, oldDir, newDir);
+    return { path: newDir, note, touched };
   }
 
   async deleteFolder(rel) {

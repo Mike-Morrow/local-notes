@@ -4,31 +4,44 @@ import { bridge } from './bridge.js';
 import Sidebar from './components/Sidebar.jsx';
 import VaultPicker from './components/VaultPicker.jsx';
 import PageEditor from './editor/Editor.jsx';
+import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
 import { findChain, flattenPages, hashFor, pathFromHash, titleOf } from './paths.js';
 
 let pageKey = 0;
 
+function findNode(nodes, path) {
+  for (const n of nodes) {
+    if (n.path === path) return n;
+    const hit = findNode(n.children || [], path);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export default function App() {
   const [vault, setVault] = useState(undefined); // undefined = loading, null = none mounted
   const [tree, setTree] = useState(null);
-  const [currentPath, setCurrentPath] = useState(pathFromHash);
+  const [route, setRoute] = useState(pathFromHash); // "Folder/Page.md" or "Folder/" (folder view)
   const [page, setPage] = useState(null);
   const [status, setStatus] = useState('saved');
   const [toast, setToast] = useState(null);
   const [picker, setPicker] = useState(false);
   const [focusTitle, setFocusTitle] = useState(null);
   const [toolbarSlot, setToolbarSlot] = useState(null);
+  const [conflict, setConflict] = useState(false);
 
   const editorRef = useRef(null);
   const pageRef = useRef(null);
   pageRef.current = page;
   const treeRef = useRef(null);
   treeRef.current = tree;
+  const routeRef = useRef(route);
+  routeRef.current = route;
 
   const showError = useCallback((msg) => {
     setToast(msg);
     clearTimeout(showError.t);
-    showError.t = setTimeout(() => setToast(null), 4000);
+    showError.t = setTimeout(() => setToast(null), 4500);
   }, []);
 
   const loadTree = useCallback(async () => {
@@ -53,9 +66,9 @@ export default function App() {
       });
   }, [loadTree, showError]);
 
-  // ---- routing (#/path/to/Page.md) ----
+  // ---- routing: #/path/to/Page.md (page) or #/path/to/Folder/ (folder) ----
   useEffect(() => {
-    const onHash = () => setCurrentPath(pathFromHash());
+    const onHash = () => setRoute(pathFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -69,29 +82,47 @@ export default function App() {
     if (path) window.location.hash = hashFor(path);
     else {
       history.replaceState(null, '', window.location.pathname);
-      setCurrentPath(null);
+      setRoute(null);
     }
   }, []);
+  const openFolder = useCallback(async (dir) => {
+    await flushSoon();
+    window.location.hash = folderHash(dir);
+  }, []);
+
+  // Replace the current route without adding a history entry (used when things move).
+  const replaceRoute = (next) => {
+    history.replaceState(null, '', next.endsWith('/') ? folderHash(folderOfRoute(next)) : hashFor(next));
+    routeRef.current = next;
+    setRoute(next);
+  };
 
   useEffect(() => {
     if (!vault || !tree) return;
-    if (!currentPath) {
+    if (!route) {
       const first = flattenPages(tree.pages)[0];
-      if (first) {
-        history.replaceState(null, '', hashFor(first.path));
-        setCurrentPath(first.path);
-      } else setPage(null);
+      if (first) replaceRoute(first.path);
+      else setPage(null);
       return;
     }
-    if (pageRef.current?.path === currentPath) return;
+    if (isFolderRoute(route)) {
+      (async () => {
+        await flushSoon();
+        setPage(null);
+        bridge.currentPath = null;
+      })();
+      return;
+    }
+    if (pageRef.current?.path === route) return;
     let cancelled = false;
     (async () => {
       await flushSoon();
       try {
-        const p = await api.getPage(currentPath);
+        const p = await api.getPage(route);
         if (!cancelled) {
           bridge.currentPath = p.path;
           setStatus('saved');
+          setConflict(false);
           setPage({ ...p, key: ++pageKey });
         }
       } catch (e) {
@@ -101,15 +132,80 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vault, tree, currentPath, showError]);
+  }, [vault, tree, route, showError]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- live updates when files change outside the app (e.g. edited in Obsidian) ----
+  // ---- page bookkeeping ----
+  // After our own operation rewrote the open page on disk, adopt the new version so the next
+  // save isn't mistaken for a conflict.
+  const refreshBase = async (path) => {
+    const p = await api.getPage(path).catch(() => null);
+    if (p) editorRef.current?.setBase(p.version);
+  };
+
+  // The open page's file moved (renamed, or became "Name/Name.md" when it got a sub-page).
+  const movedOpenPage = useCallback((from, to) => {
+    if (!to || from === to || pageRef.current?.path !== from) return;
+    editorRef.current?.setPath(to);
+    bridge.currentPath = to;
+    pageRef.current = { ...pageRef.current, path: to, title: titleOf(to) };
+    setPage((p) => ({ ...p, path: to, title: titleOf(to) }));
+    replaceRoute(to);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reloadPage = async () => {
+    const cur = pageRef.current;
+    if (!cur) return;
+    const p = await api.getPage(cur.path).catch(() => null);
+    if (p) {
+      setConflict(false);
+      setStatus('saved');
+      setPage({ ...p, key: ++pageKey });
+    }
+  };
+
+  // ---- live updates from other tabs and from outside the app (e.g. Obsidian) ----
   // Polls only while this tab is visible, so background tabs cost nothing.
   useEffect(() => {
     if (!vault) return;
     let since = null;
     let stopped = false;
     let timer;
+    const apply = async (r) => {
+      let treeChanged = r.reset;
+      let pageChanged = r.reset;
+      let deleted = false;
+      for (const ev of r.events) {
+        if (ev.tree) treeChanged = true;
+        const cur = routeRef.current;
+        for (const m of ev.moves) {
+          const now = routeRef.current;
+          if (!now) continue;
+          let next = null;
+          if (!m.prefix && now === m.from) next = m.to;
+          else if (m.prefix && now.startsWith(m.from)) next = m.to + now.slice(m.from.length);
+          if (!next) continue;
+          if (isFolderRoute(now)) replaceRoute(next);
+          else movedOpenPage(now, next);
+        }
+        const after = routeRef.current;
+        if (after && ev.deleted.some((d) => (d.prefix ? after.startsWith(d.path) : after === d.path))) deleted = true;
+        if (cur && !isFolderRoute(cur) && ev.paths.some((p) => p === cur || p === routeRef.current)) pageChanged = true;
+      }
+      if (treeChanged || pageChanged || deleted) await loadTree().catch(() => {});
+      if (deleted) {
+        showError(isFolderRoute(routeRef.current) ? 'This folder was deleted in another tab.' : 'This page was deleted in another tab.');
+        setPage(null);
+        pageRef.current = null;
+        navigate(null);
+        return;
+      }
+      if (pageChanged && pageRef.current && !editorRef.current?.isDirty()) {
+        const cur = pageRef.current;
+        const p = await api.getPage(cur.path).catch(() => null);
+        if (p && p.body !== cur.body) setPage({ ...p, key: ++pageKey });
+        else if (p) editorRef.current?.setBase(p.version);
+      }
+    };
     const tick = async () => {
       clearTimeout(timer);
       if (stopped) return;
@@ -122,14 +218,7 @@ export default function App() {
             window.location.reload();
             return;
           }
-          if (since != null && (r.paths.length || r.reset)) {
-            await loadTree().catch(() => {});
-            const cur = pageRef.current;
-            if (cur && (r.reset || r.paths.includes(cur.path)) && !editorRef.current?.isDirty()) {
-              const p = await api.getPage(cur.path).catch(() => null);
-              if (p && p.body !== cur.body) setPage({ ...p, key: ++pageKey });
-            }
-          }
+          if (since != null && (r.events.length || r.reset)) await apply(r);
           since = r.seq;
         } catch {}
       }
@@ -143,27 +232,19 @@ export default function App() {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [vault, loadTree]);
+  }, [vault, loadTree]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- page operations ----
-  // A page's file moved while it's open (it became "Name/Name.md" when it got its first sub-page).
-  const movedOpenPage = useCallback((from, to) => {
-    if (!to || from === to || pageRef.current?.path !== from) return;
-    editorRef.current?.setPath(to);
-    bridge.currentPath = to;
-    pageRef.current = { ...pageRef.current, path: to };
-    setPage((p) => ({ ...p, path: to }));
-    history.replaceState(null, '', hashFor(to));
-    setCurrentPath(to);
-  }, []);
-
   const createPage = useCallback(
     async (parent, { title = 'Untitled', open = true, folder = null } = {}) => {
       try {
         const parentIsOpen = parent && parent === pageRef.current?.path;
         if (parentIsOpen) await editorRef.current?.flush(); // save before the file may move
         const r = await api.createPage(parent, title, !!parent && !parentIsOpen, folder);
-        if (parentIsOpen) movedOpenPage(parent, r.parentPath);
+        if (parentIsOpen) {
+          movedOpenPage(parent, r.parentPath);
+          await refreshBase(r.parentPath);
+        }
         await loadTree();
         if (parentIsOpen) {
           editorRef.current?.appendPageLink(r.path);
@@ -176,7 +257,7 @@ export default function App() {
         return null;
       }
     },
-    [loadTree, navigate, showError, movedOpenPage],
+    [loadTree, navigate, showError, movedOpenPage], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   bridge.navigate = navigate;
@@ -186,7 +267,10 @@ export default function App() {
       const parent = pageRef.current?.path || null;
       if (parent) await editorRef.current?.flush();
       const r = await api.createPage(parent, title, false);
-      if (parent) movedOpenPage(parent, r.parentPath);
+      if (parent && r.parentPath !== parent) {
+        movedOpenPage(parent, r.parentPath);
+        await refreshBase(r.parentPath);
+      }
       await loadTree();
       return r.path;
     } catch (e) {
@@ -203,10 +287,8 @@ export default function App() {
       const r = await api.renamePage(cur.path, title);
       await loadTree();
       editorRef.current?.remap(cur.path, r.path);
-      bridge.currentPath = r.path;
-      setPage((p) => ({ ...p, path: r.path, title: r.title }));
-      history.replaceState(null, '', hashFor(r.path));
-      setCurrentPath(r.path);
+      movedOpenPage(cur.path, r.path);
+      if (r.touched?.includes(r.path)) await refreshBase(r.path);
       return true;
     } catch (e) {
       showError(e.message);
@@ -230,16 +312,22 @@ export default function App() {
     try {
       await editorRef.current?.flush();
       const r = await api.renameFolder(path, name);
-      const cur = pageRef.current?.path;
+      const cur = routeRef.current;
       if (cur && cur.startsWith(`${path}/`)) {
-        const next = r.note && cur === r.note.from ? r.note.to : r.path + cur.slice(path.length);
-        movedOpenPage(cur, next);
+        if (isFolderRoute(cur)) replaceRoute(r.path + cur.slice(path.length));
+        else {
+          const next = r.note && cur === r.note.from ? r.note.to : r.path + cur.slice(path.length);
+          movedOpenPage(cur, next);
+          if (r.touched?.includes(next)) await refreshBase(next);
+        }
       }
       await loadTree();
       // Links in the open page that point into the renamed folder.
       editorRef.current?.remapDir(path, r.path, r.note);
+      return true;
     } catch (e) {
       showError(e.message);
+      return false;
     }
   };
 
@@ -247,7 +335,7 @@ export default function App() {
     if (!window.confirm(`Move the folder “${titleOf(path)}” and everything in it to the vault trash?`)) return;
     try {
       await api.deleteFolder(path);
-      const cur = pageRef.current?.path;
+      const cur = routeRef.current;
       if (cur && cur.startsWith(`${path}/`)) {
         setPage(null);
         pageRef.current = null;
@@ -290,16 +378,26 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Keep the browser tab's title in sync, so tabs are easy to tell apart.
+  useEffect(() => {
+    const name = page?.title || (isFolderRoute(route) ? titleOf(folderOfRoute(route)) : null);
+    document.title = name ? `${name} · Local Notes` : 'Local Notes';
+  }, [page?.title, route]);
+
   // ---- render ----
   if (vault === undefined) return <div className="loading" />;
   if (!vault) return <VaultPicker onOpened={() => window.location.reload()} />;
+
+  const folderRoute = isFolderRoute(route) ? folderOfRoute(route) : null;
+  const crumbPath = page?.path || folderRoute;
+  const chain = crumbPath ? findChain(tree?.pages || [], crumbPath) : [];
 
   return (
     <div className="app">
       <Sidebar
         vault={vault}
         nodes={tree?.pages || []}
-        currentPath={page?.path || currentPath}
+        currentPath={page?.path || route}
         onOpen={(p) => navigate(p)}
         onCreatePage={(folder) => createPage(null, { folder })}
         onCreateFolder={createFolder}
@@ -311,15 +409,42 @@ export default function App() {
       />
       <main className="main">
         <header className="topbar">
-          <Breadcrumbs chain={page ? findChain(tree?.pages || [], page.path) : []} onOpen={navigate} />
+          <Breadcrumbs chain={chain} onOpen={navigate} onOpenFolder={openFolder} />
           <span className={`save-status ${status}`}>
-            {status === 'saving' || status === 'dirty' ? 'Saving…' : status === 'error' ? 'Not saved' : ''}
+            {status === 'saving' || status === 'dirty'
+              ? 'Saving…'
+              : status === 'error'
+                ? 'Not saved'
+                : status === 'conflict'
+                  ? 'Not saved — changed elsewhere'
+                  : ''}
           </span>
         </header>
         <div className="toolbar-slot" ref={setToolbarSlot} />
         <div className="scroller">
           {page ? (
             <article className="page" key={page.key}>
+              {conflict && (
+                <div className="conflict-banner" role="alert">
+                  <span>
+                    <strong>This page was changed in another tab or app.</strong> Your latest edits haven't been saved.
+                  </span>
+                  <span className="conflict-actions">
+                    <button
+                      className="btn"
+                      onClick={async () => {
+                        await editorRef.current?.keepMine();
+                        setConflict(false);
+                      }}
+                    >
+                      Keep my version
+                    </button>
+                    <button className="btn" onClick={reloadPage}>
+                      Load the other version
+                    </button>
+                  </span>
+                </div>
+              )}
               <PageTitle
                 title={page.title}
                 autoFocus={focusTitle === page.path}
@@ -334,11 +459,32 @@ export default function App() {
                 page={page}
                 onStatus={setStatus}
                 onError={showError}
+                onConflict={() => setConflict(true)}
                 onNavigate={(p) => navigate(p)}
                 toolbarSlot={toolbarSlot}
               />
-              <div className="page-tail" onMouseDown={(e) => { e.preventDefault(); editorRef.current?.focusEnd(); }} />
+              <div
+                className="page-tail"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  editorRef.current?.focusEnd();
+                }}
+              />
             </article>
+          ) : folderRoute != null ? (
+            tree && (
+              <FolderView
+                node={findNode(tree.pages, folderRoute)}
+                onOpenPage={(p) => navigate(p)}
+                onOpenFolder={openFolder}
+                onCreatePage={() => createPage(null, { folder: folderRoute })}
+                onCreateFolder={async () => {
+                  const p = await createFolder(folderRoute);
+                  if (p) openFolder(p);
+                }}
+                onRename={(name) => renameFolder(folderRoute, name)}
+              />
+            )
           ) : (
             tree && (
               <div className="empty">
@@ -348,7 +494,12 @@ export default function App() {
                   <button className="btn primary" onClick={() => createPage(null)}>
                     New page
                   </button>
-                  <button className="btn" onClick={async () => { await createFolder(null); }}>
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      await createFolder(null);
+                    }}
+                  >
                     New folder
                   </button>
                 </div>
@@ -358,29 +509,99 @@ export default function App() {
         </div>
       </main>
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={() => window.location.reload()} />}
-      {toast && <div className="toast" onClick={() => setToast(null)}>{toast}</div>}
+      {toast && (
+        <div className="toast" onClick={() => setToast(null)}>
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
 
-function Breadcrumbs({ chain, onOpen }) {
+function Breadcrumbs({ chain, onOpen, onOpenFolder }) {
   return (
     <div className="crumbs">
       {chain.map((n, i) => (
         <span key={n.path} className="crumb-wrap">
           {i > 0 && <span className="crumb-sep">/</span>}
-          {n.type === 'folder' ? (
-            <span className="crumb folder" title="Folder">
-              {n.title}
-            </span>
-          ) : (
-            <button className="crumb" onClick={() => onOpen(n.path)}>
-              {n.title}
-            </button>
-          )}
+          <a
+            className={`crumb${n.type === 'folder' ? ' folder' : ''}`}
+            href={n.type === 'folder' ? folderHash(n.path) : pageHash(n.path)}
+            title={n.type === 'folder' ? 'Folder' : n.title}
+            onClick={(e) => {
+              if (!isPlainClick(e)) return; // let the browser open a new tab/window
+              e.preventDefault();
+              if (n.type === 'folder') onOpenFolder(n.path);
+              else onOpen(n.path);
+            }}
+          >
+            {n.title}
+          </a>
         </span>
       ))}
     </div>
+  );
+}
+
+const FolderIcon = (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </svg>
+);
+const PageIcon = (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5M9 13h6M9 17h4" />
+  </svg>
+);
+
+// A folder opened on its own (e.g. in a new tab): its contents as links.
+function FolderView({ node, onOpenPage, onOpenFolder, onCreatePage, onCreateFolder, onRename }) {
+  if (!node || node.type !== 'folder') {
+    return (
+      <div className="empty">
+        <div className="empty-emoji">📁</div>
+        <p>This folder doesn't exist anymore.</p>
+      </div>
+    );
+  }
+  const count = (n) => {
+    const k = n.children.length;
+    return k === 0 ? 'Empty' : `${k} item${k === 1 ? '' : 's'}`;
+  };
+  return (
+    <article className="page folder-view">
+      <div className="folder-kicker">{FolderIcon} Folder</div>
+      <PageTitle title={node.title} onCommit={onRename} onEnter={() => {}} />
+      <div className="folder-actions">
+        <button className="btn" onClick={onCreatePage}>
+          {PageIcon} New page
+        </button>
+        <button className="btn" onClick={onCreateFolder}>
+          {FolderIcon} New folder
+        </button>
+      </div>
+      <div className="folder-list">
+        {node.children.map((c) => (
+          <a
+            key={c.path}
+            className={`folder-item ${c.type === 'folder' ? 'is-folder' : 'is-page'}`}
+            href={c.type === 'folder' ? folderHash(c.path) : pageHash(c.path)}
+            onClick={(e) => {
+              if (!isPlainClick(e)) return;
+              e.preventDefault();
+              if (c.type === 'folder') onOpenFolder(c.path);
+              else onOpenPage(c.path);
+            }}
+          >
+            <span className="folder-item-icon">{c.type === 'folder' ? FolderIcon : PageIcon}</span>
+            <span className="folder-item-title">{c.title}</span>
+            {c.type === 'folder' && <span className="folder-item-meta">{count(c)}</span>}
+          </a>
+        ))}
+        {!node.children.length && <div className="folder-empty">This folder is empty.</div>}
+      </div>
+    </article>
   );
 }
 

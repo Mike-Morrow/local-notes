@@ -43,7 +43,12 @@ export const PageLink = Node.create({
     const name = label || (path ? titleOf(path) : target) || 'Untitled';
     return [
       'a',
-      { ...HTMLAttributes, class: `page-link${path ? '' : ' broken'}`, href: '#', title: path || 'Page not found' },
+      {
+        ...HTMLAttributes,
+        class: `page-link${path ? '' : ' broken'}`,
+        href: path ? `#/${path.split('/').map(encodeURIComponent).join('/')}` : '#',
+        title: path ? `${path}\n⌘-click: open in new tab · ⇧-click: new window` : 'Page not found',
+      },
       ['span', { class: 'page-link-icon' }, '📄'],
       ['span', { class: 'page-link-title' }, name],
     ];

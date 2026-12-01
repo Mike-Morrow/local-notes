@@ -13,6 +13,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'rea
 import { api } from '../api.js';
 import { bridge } from '../bridge.js';
 import { docToMarkdown, makeCtx, markdownToHtml } from '../markdown.js';
+import { openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { childDir } from '../paths.js';
 import { LinkShortcut, PageLink, TrailingNode } from './extensions.js';
 import Toolbar from './Toolbar.jsx';
@@ -23,7 +24,7 @@ import { AtMention, SlashCommand, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
 
-const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onNavigate, toolbarSlot }, ref) {
+const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onNavigate, onConflict, toolbarSlot }, ref) {
   const pathRef = useRef(page.path);
   pathRef.current = page.path;
   const editorRef = useRef(null);
@@ -32,30 +33,41 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   const lastSaved = useRef(page.body);
   const chain = useRef(Promise.resolve());
   const wrapRef = useRef(null);
+  const base = useRef(page.version || null); // version of the file this editor started from
+  const conflict = useRef(false); // saving paused until the user resolves a conflict
 
   const ctx = () => makeCtx(pathRef.current, bridge.pages, bridge.files);
   const initialHtml = useMemo(() => markdownToHtml(page.body, ctx()), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const flush = ({ keepalive = false } = {}) => {
+  const flush = ({ keepalive = false, force = false } = {}) => {
     clearTimeout(timer.current);
     const ed = editorRef.current;
-    if (!ed || ed.isDestroyed || !dirty.current) return chain.current;
+    if (!ed || ed.isDestroyed || !dirty.current || (conflict.current && !force)) return chain.current;
     dirty.current = false;
     const md = docToMarkdown(ed.getJSON(), ctx());
     const path = pathRef.current;
-    if (md === lastSaved.current) {
+    if (md === lastSaved.current && !force) {
       onStatus?.('saved');
       return chain.current;
     }
     chain.current = chain.current
       .then(async () => {
         onStatus?.('saving');
-        await api.savePage(path, md, keepalive);
+        const r = await api.savePage(path, md, { keepalive, base: base.current, force });
+        if (r?.version) base.current = r.version;
         lastSaved.current = md;
+        conflict.current = false;
         onStatus?.('saved');
       })
       .catch((e) => {
         dirty.current = true;
+        if (e.status === 409) {
+          // Changed in another tab or app since we loaded it: don't overwrite, ask.
+          conflict.current = true;
+          onStatus?.('conflict');
+          onConflict?.();
+          return;
+        }
         onStatus?.('error');
         onError?.(`Couldn't save: ${e.message}`);
       });
@@ -138,6 +150,14 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   useImperativeHandle(ref, () => ({
     flush: () => flush(),
     isDirty: () => dirty.current,
+    setBase: (v) => {
+      base.current = v;
+    },
+    // "Keep my version": overwrite the file with what's in this editor.
+    keepMine: () => {
+      dirty.current = true;
+      return flush({ force: true });
+    },
     focus: (where = 'start') => editorRef.current?.commands.focus(where),
     // Clicking below the content starts a fresh empty block, like Notion.
     focusEnd: () => {
@@ -195,19 +215,32 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     },
   }));
 
-  const onClick = (e) => {
+  // Page chips: click opens the page here; ⌘/Ctrl-click opens a new tab, ⇧-click a new window,
+  // middle-click a new tab (links inside an editable area don't do this on their own).
+  const openChip = (e, mode) => {
     const a = e.target.closest?.('a.page-link');
-    if (!a) return;
+    if (!a) return false;
     e.preventDefault();
     const path = a.getAttribute('data-path');
-    if (path) onNavigate(path);
+    if (!path) return true;
+    if (mode === 'tab') openInNewTab(pageHash(path));
+    else if (mode === 'window') openInNewWindow(pageHash(path));
+    else onNavigate(path);
+    return true;
+  };
+  const onClick = (e) => {
+    const mode = e.metaKey || e.ctrlKey ? 'tab' : e.shiftKey ? 'window' : null;
+    openChip(e, mode);
+  };
+  const onAuxClick = (e) => {
+    if (e.button === 1) openChip(e, 'tab');
   };
 
   return (
     <>
       {toolbarSlot && createPortal(<Toolbar editor={editor} onError={onError} />, toolbarSlot)}
       <div className="editor-wrap" ref={wrapRef}>
-        <EditorContent editor={editor} onClick={onClick} />
+        <EditorContent editor={editor} onClick={onClick} onAuxClick={onAuxClick} />
         <TableControls editor={editor} wrapRef={wrapRef} />
       </div>
     </>

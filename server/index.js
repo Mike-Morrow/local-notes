@@ -41,14 +41,21 @@ let vault = null;
 
 // Change feed the browser polls. (A held-open connection per tab, like SSE, runs into
 // Chrome's 6-connections-per-site limit once a few tabs are open and freezes the app.)
+// Each event says which pages changed, moved or were deleted, and which browser tab caused
+// it (`origin`), so other tabs can follow along and the originating tab can ignore it.
 let changeSeq = 0;
-const changeLog = []; // [{ seq, paths }]
+const changeLog = []; // [{ seq, origin, paths, moves: [{ from, to, prefix }], deleted: [{ path, prefix }], tree }]
 function broadcast(msg) {
   changeSeq++;
   if (msg.type === 'change') {
-    changeLog.push({ seq: changeSeq, paths: msg.paths });
-    if (changeLog.length > 200) changeLog.shift();
+    changeLog.push({ seq: changeSeq, origin: null, paths: msg.paths, moves: [], deleted: [], tree: true });
+    if (changeLog.length > 500) changeLog.shift();
   }
+}
+function notify(req, { paths = [], moves = [], deleted = [], tree = false }) {
+  changeSeq++;
+  changeLog.push({ seq: changeSeq, origin: req.get('x-client-id') || null, paths: paths.filter(Boolean), moves, deleted, tree });
+  if (changeLog.length > 500) changeLog.shift();
 }
 
 async function mountVault(dir, { create = false } = {}) {
@@ -148,32 +155,66 @@ app.get('/api/page', h(async (req, res) => res.json(await V().readPage(req.query
 app.put(
   '/api/page',
   h(async (req, res) => {
-    await V().savePage(req.body.path, req.body.body);
-    res.json({ ok: true });
+    const { path: rel, body, base, force } = req.body;
+    const r = await V().savePage(rel, body, { base, force: !!force });
+    notify(req, { paths: [rel] });
+    res.json(r);
   }),
 );
 app.post(
   '/api/page',
-  h(async (req, res) =>
-    res.json(await V().createPage(req.body.parent || null, req.body.title, !!req.body.linkInParent, req.body.folder || null)),
-  ),
-);
-
-// ---- folders ----
-app.post('/api/folder', h(async (req, res) => res.json(await V().createFolder(req.body.parent || null, req.body.name))));
-app.post('/api/folder/rename', h(async (req, res) => res.json(await V().renameFolder(req.body.path, req.body.name))));
-app.delete(
-  '/api/folder',
   h(async (req, res) => {
-    await V().deleteFolder(req.query.path);
-    res.json({ ok: true });
+    const parent = req.body.parent || null;
+    const r = await V().createPage(parent, req.body.title, !!req.body.linkInParent, req.body.folder || null);
+    const moves = parent && r.parentPath && r.parentPath !== parent ? [{ from: parent, to: r.parentPath }] : [];
+    notify(req, { paths: [r.path, ...r.touched], moves, tree: true });
+    res.json(r);
   }),
 );
-app.post('/api/page/rename', h(async (req, res) => res.json(await V().renamePage(req.body.path, req.body.title))));
+app.post(
+  '/api/page/rename',
+  h(async (req, res) => {
+    const r = await V().renamePage(req.body.path, req.body.title);
+    const moves = [{ from: req.body.path, to: r.path }];
+    if (r.dirMove) moves.push({ from: `${r.dirMove.from}/`, to: `${r.dirMove.to}/`, prefix: true });
+    notify(req, { paths: r.touched, moves, tree: true });
+    res.json(r);
+  }),
+);
 app.delete(
   '/api/page',
   h(async (req, res) => {
     await V().deletePage(req.query.path);
+    notify(req, { deleted: [{ path: req.query.path }], tree: true });
+    res.json({ ok: true });
+  }),
+);
+
+// ---- folders ----
+app.post(
+  '/api/folder',
+  h(async (req, res) => {
+    const r = await V().createFolder(req.body.parent || null, req.body.name);
+    notify(req, { tree: true });
+    res.json(r);
+  }),
+);
+app.post(
+  '/api/folder/rename',
+  h(async (req, res) => {
+    const r = await V().renameFolder(req.body.path, req.body.name);
+    const moves = [];
+    if (r.note) moves.push({ from: r.note.from, to: r.note.to });
+    if (r.path !== req.body.path) moves.push({ from: `${req.body.path}/`, to: `${r.path}/`, prefix: true });
+    notify(req, { paths: r.touched, moves, tree: true });
+    res.json(r);
+  }),
+);
+app.delete(
+  '/api/folder',
+  h(async (req, res) => {
+    await V().deleteFolder(req.query.path);
+    notify(req, { deleted: [{ path: `${req.query.path}/`, prefix: true }], tree: true });
     res.json({ ok: true });
   }),
 );
@@ -206,9 +247,11 @@ app.use('/vault-file', async (req, res) => {
 // ---- live updates (files changed outside the app) ----
 app.get('/api/changes', (req, res) => {
   const since = Number(req.query.since);
-  const known = Number.isFinite(since) && since <= changeSeq;
-  const paths = known ? [...new Set(changeLog.filter((c) => c.seq > since).flatMap((c) => c.paths))] : [];
-  res.json({ seq: changeSeq, paths, reset: !known, vault: vault ? vault.root : null });
+  const client = req.query.client || null;
+  const oldest = changeLog.length ? changeLog[0].seq - 1 : changeSeq;
+  const known = Number.isFinite(since) && since <= changeSeq && since >= oldest;
+  const events = known ? changeLog.filter((c) => c.seq > since && (!client || c.origin !== client)) : [];
+  res.json({ seq: changeSeq, events, reset: !known, vault: vault ? vault.root : null });
 });
 
 // ---- web app ----
