@@ -1,4 +1,4 @@
-// "/" command menu and "@" / "[[" page-link menu.
+// "@" / "[[" page-link menu.
 
 import { Extension } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';
@@ -7,7 +7,6 @@ import Suggestion from '@tiptap/suggestion';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { bridge } from '../bridge.js';
 import { dirname } from '../paths.js';
-import { insertImageFiles, pickImageFiles } from './images.js';
 
 const SuggestionList = forwardRef(function SuggestionList({ items, command }, ref) {
   const [sel, setSel] = useState(0);
@@ -127,73 +126,6 @@ function suggestionExtension(name, { char, allowSpaces = false, items }) {
     },
   });
 }
-
-// ---- "/" commands ----
-const block = (fn) => (editor, range) => fn(editor.chain().focus().deleteRange(range)).run();
-
-const SLASH_ITEMS = [
-  { section: 'Basic blocks', icon: 'Aa', title: 'Text', hint: 'Plain paragraph', keys: 'paragraph p', run: block((c) => c.setParagraph()) },
-  { section: 'Basic blocks', icon: 'H1', title: 'Heading 1', hint: 'Big section heading', keys: 'h1 title', run: block((c) => c.setNode('heading', { level: 1 })) },
-  { section: 'Basic blocks', icon: 'H2', title: 'Heading 2', hint: 'Medium section heading', keys: 'h2 subtitle', run: block((c) => c.setNode('heading', { level: 2 })) },
-  { section: 'Basic blocks', icon: 'H3', title: 'Heading 3', hint: 'Small section heading', keys: 'h3', run: block((c) => c.setNode('heading', { level: 3 })) },
-  { section: 'Basic blocks', icon: '☐', title: 'To-do list', hint: 'Track tasks', keys: 'todo task checkbox check', run: block((c) => c.toggleTaskList()) },
-  { section: 'Basic blocks', icon: '•', title: 'Bulleted list', hint: 'Simple bulleted list', keys: 'bullet ul unordered', run: block((c) => c.toggleBulletList()) },
-  { section: 'Basic blocks', icon: '1.', title: 'Numbered list', hint: 'List with numbering', keys: 'number ol ordered', run: block((c) => c.toggleOrderedList()) },
-  { section: 'Basic blocks', icon: '❝', title: 'Quote', hint: 'Capture a quote', keys: 'blockquote', run: block((c) => c.toggleBlockquote()) },
-  { section: 'Basic blocks', icon: '</>', title: 'Code', hint: 'Code block', keys: 'codeblock pre', run: block((c) => c.toggleCodeBlock()) },
-  { section: 'Basic blocks', icon: '—', title: 'Divider', hint: 'Visual divider', keys: 'hr rule line separator', run: block((c) => c.setHorizontalRule()) },
-  {
-    section: 'Basic blocks',
-    icon: '▦',
-    title: 'Table',
-    hint: 'Rows and columns',
-    keys: 'grid spreadsheet',
-    run: block((c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true })),
-  },
-  {
-    section: 'Pages',
-    icon: '📄',
-    title: 'Page',
-    hint: 'Create a sub-page inside this page',
-    keys: 'subpage new',
-    run: async (editor, range) => {
-      editor.chain().focus().deleteRange(range).run();
-      const path = await bridge.createSubpage({ title: 'Untitled' });
-      if (!path) return;
-      editor.chain().focus().insertContent({ type: 'pageLink', attrs: { path } }).run();
-      await bridge.flush?.();
-      bridge.navigate(path, { focusTitle: true });
-    },
-  },
-  {
-    section: 'Pages',
-    icon: '↗',
-    title: 'Link to page',
-    hint: 'Link to an existing page',
-    keys: 'mention reference',
-    run: (editor, range) => editor.chain().focus().deleteRange(range).insertContent('@').run(),
-  },
-  {
-    section: 'Media',
-    icon: '🖼',
-    title: 'Image',
-    hint: 'Upload images from your computer',
-    keys: 'picture photo upload',
-    run: async (editor, range) => {
-      editor.chain().focus().deleteRange(range).run();
-      const files = await pickImageFiles();
-      if (files.length) await insertImageFiles(editor, files);
-    },
-  },
-];
-
-export const SlashCommand = suggestionExtension('slashCommand', {
-  char: '/',
-  items: (query) => {
-    const q = query.toLowerCase().trim();
-    return SLASH_ITEMS.filter((it) => !q || it.title.toLowerCase().includes(q) || it.keys.includes(q));
-  },
-});
 
 // ---- "@" and "[[" page links ----
 function pageItems(query) {

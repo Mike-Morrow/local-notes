@@ -15,14 +15,8 @@ PORT="${PORT:-4747}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# ---- icon (SVG -> PNG -> .icns) ----
-qlmanage -t -s 1024 -o "$WORK" "$PROJECT/scripts/launcher/icon.svg" >/dev/null 2>&1
-mkdir -p "$WORK/icon.iconset"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$WORK/icon.svg.png" --out "$WORK/icon.iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) "$WORK/icon.svg.png" --out "$WORK/icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$WORK/icon.iconset" -o "$WORK/AppIcon.icns"
+# ---- icon ----
+bash "$PROJECT/scripts/make-icon.sh" "$WORK/AppIcon.icns" >/dev/null
 
 # ---- bundle ----
 rm -rf "$APP"

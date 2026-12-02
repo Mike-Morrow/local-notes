@@ -5,6 +5,7 @@
   "description": "A local, Notion-style note app backed by an Obsidian-compatible Markdown vault.",
   "license": "MIT",
   "type": "module",
+  "main": "electron/main.js",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Mike-Morrow/local-notes.git"
@@ -19,7 +20,10 @@
     "dev:server": "node server/index.js",
     "dev:client": "vite",
     "make-launcher": "bash scripts/make-launcher.sh",
-    "stop": "P=$(lsof -ti tcp:${PORT:-4747} -sTCP:LISTEN); [ -n \"$P\" ] && kill $P && echo 'Local Notes stopped' || echo 'Local Notes was not running'"
+    "stop": "P=$(lsof -ti tcp:${PORT:-4747} -sTCP:LISTEN); [ -n \"$P\" ] && kill $P && echo 'Local Notes stopped' || echo 'Local Notes was not running'",
+    "app": "vite build && electron .",
+    "app:package": "vite build && electron-builder --mac --dir",
+    "app:dist": "vite build && electron-builder --mac"
   },
   "dependencies": {
     "express": "^4.21.2",
@@ -40,9 +44,40 @@
     "@tiptap/starter-kit": "^2.11.0",
     "@tiptap/suggestion": "^2.11.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "markdown-it": "^14.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "vite": "^6.0.7"
-  }
+  },
+  "build": {
+    "appId": "io.github.mike-morrow.local-notes",
+    "productName": "Local Notes",
+    "copyright": "Copyright \u00a9 2026 Mike Morrow",
+    "files": [
+      "dist/**",
+      "server/**",
+      "electron/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "title": "Local Notes"
+    }
+  },
+  "author": "Mike Morrow"
 }

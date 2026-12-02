@@ -2,7 +2,9 @@
 // Every button mirrors an existing keyboard shortcut (shown in its tooltip).
 
 import { useEffect, useRef, useState } from 'react';
-import { insertImageFiles, pickImageFiles } from './images.js';
+import { bridge } from '../bridge.js';
+import { dirname } from '../paths.js';
+import { insertFiles, pickFiles } from './images.js';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl+';
@@ -27,6 +29,8 @@ const I = {
   divider: svg(<><path d="M3 12h18" /><path d="M8 6h8M8 18h8" opacity=".4" /></>),
   image: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" /></>),
   table: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18" /></>),
+  pageLink: svg(<><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M4 11V4a2 2 0 0 1 2-2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h7" /><path d="m10 18 3-3-3-3" /></>),
+  media: svg(<><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></>),
   chevron: (
     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="m4 6 4 4 4-4" />
@@ -202,6 +206,102 @@ function LinkButton({ editor }) {
   );
 }
 
+// Insert a link to another page: search your pages, or create a new sub-page.
+// With text selected, the selected text becomes the link's label.
+function PageLinkButton({ editor }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
+  const close = () => setOpen(false);
+  const ref = useOutsideClose(open, close);
+  const listRef = useRef(null);
+
+  const query = q.trim().toLowerCase();
+  const pages = bridge.pages
+    .filter((p) => p.path !== bridge.currentPath && (!query || p.title.toLowerCase().includes(query) || p.path.toLowerCase().includes(query)))
+    .sort((a, b) => (query ? (b.title.toLowerCase().startsWith(query) ? 1 : 0) - (a.title.toLowerCase().startsWith(query) ? 1 : 0) : 0))
+    .slice(0, 50);
+  const items = [...pages.map((p) => ({ kind: 'page', ...p })), { kind: 'new', title: q.trim() || 'Untitled' }];
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => {
+    listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
+
+  const insert = (path) => {
+    const { from, to, empty } = editor.state.selection;
+    const label = empty ? null : editor.state.doc.textBetween(from, to, ' ').trim() || null;
+    editor
+      .chain()
+      .focus()
+      .insertContent([{ type: 'pageLink', attrs: { path, label } }, { type: 'text', text: ' ' }])
+      .run();
+  };
+  const choose = async (it) => {
+    close();
+    if (it.kind === 'page') return insert(it.path);
+    const path = await bridge.createSubpage({ title: it.title });
+    if (path) insert(path);
+  };
+
+  return (
+    <div className="tb-dropdown" ref={ref}>
+      <Btn
+        icon={I.pageLink}
+        label="Link to page"
+        shortcut="@"
+        active={open}
+        onClick={() => {
+          setQ('');
+          setOpen(!open);
+        }}
+      />
+      {open && (
+        <div className="tb-popover tb-pages">
+          <input
+            autoFocus
+            placeholder="Search pages…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSel((s) => Math.min(items.length - 1, s + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSel((s) => Math.max(0, s - 1));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                choose(items[sel]);
+              } else if (e.key === 'Escape') {
+                close();
+                editor.commands.focus();
+              }
+            }}
+          />
+          <div className="tb-page-list" ref={listRef}>
+            {items.map((it, i) => (
+              <button
+                key={it.kind === 'page' ? it.path : '__new'}
+                className={`tb-page-item${i === sel ? ' active' : ''}${it.kind === 'new' ? ' new' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => choose(it)}
+              >
+                <span className="tb-page-icon">{it.kind === 'page' ? '📄' : '+'}</span>
+                <span className="tb-page-text">
+                  <span className="tb-page-title">{it.kind === 'page' ? it.title : `New sub-page “${it.title}”`}</span>
+                  {it.kind === 'page' && dirname(it.path) && <span className="tb-page-path">{dirname(it.path)}</span>}
+                </span>
+              </button>
+            ))}
+            {!pages.length && query && <div className="tb-page-empty">No pages match “{q.trim()}”</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TABLE_ACTIONS = [
   { label: 'Add row above', run: (c) => c.addRowBefore() },
   { label: 'Add row below', run: (c) => c.addRowAfter() },
@@ -282,6 +382,7 @@ export default function Toolbar({ editor, onError }) {
       <Btn icon={<s className="tb-glyph">S</s>} label="Strikethrough" shortcut={`${MOD}${SHIFT}S`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()} />
       <Btn icon={I.code} label="Inline code" shortcut={`${MOD}E`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()} />
       <LinkButton editor={editor} />
+      <PageLinkButton editor={editor} />
       <Sep />
       <Btn icon={I.quote} label="Block quote" shortcut={`${MOD}${SHIFT}B`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()} />
       <Btn icon={I.bullet} label="Bulleted list" shortcut={`${MOD}${SHIFT}8`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()} />
@@ -291,11 +392,11 @@ export default function Toolbar({ editor, onError }) {
       <Btn icon={I.codeBlock} label="Code block" shortcut={`${MOD}${ALT}C`} active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()} />
       <Btn icon={I.divider} label="Divider" onClick={() => c().setHorizontalRule().run()} />
       <Btn
-        icon={I.image}
-        label="Image"
+        icon={I.media}
+        label="Upload image, video, audio or file"
         onClick={async () => {
-          const files = await pickImageFiles();
-          if (files.length) insertImageFiles(editor, files).catch((e) => onError?.(`Couldn't add image: ${e.message}`));
+          const files = await pickFiles();
+          if (files.length) insertFiles(editor, files).catch((e) => onError?.(`Couldn't add file: ${e.message}`));
         }}
       />
       <TableButton editor={editor} />

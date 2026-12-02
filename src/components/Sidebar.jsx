@@ -95,6 +95,7 @@ export default function Sidebar({
   onAddSubpage, // (pagePath)
   onDeletePage, // (pagePath)
   onSwitchVault,
+  onSearch,
 }) {
   const [expanded, setExpanded] = useState(loadExpanded);
   const [menu, setMenu] = useState(null); // path whose ⋯ menu is open
@@ -138,6 +139,15 @@ export default function Sidebar({
     expand(parent, p);
     setRenaming(p);
   };
+  // "File → New Folder" in the desktop app.
+  const newFolderRef = useRef(null);
+  newFolderRef.current = newFolder;
+  useEffect(() => {
+    const onEvent = (e) => e.detail?.action === 'new-folder' && newFolderRef.current(e.detail.parent || null);
+    window.addEventListener('ln-sidebar', onEvent);
+    return () => window.removeEventListener('ln-sidebar', onEvent);
+  }, []);
+
   const newPage = (folder) => {
     if (folder) expand(folder);
     onCreatePage(folder);
@@ -298,6 +308,14 @@ export default function Sidebar({
         <svg viewBox="0 0 16 16" width="12" height="12" className="vault-caret">
           <path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
+      </button>
+      <button className="sidebar-search" onClick={onSearch} title="Search page names, properties and text">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <span>Search</span>
+        <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘P' : 'Ctrl+P'}</kbd>
       </button>
       <div className="sidebar-section">
         <div className="sidebar-label">

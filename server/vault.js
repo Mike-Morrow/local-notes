@@ -26,6 +26,8 @@ export class HttpError extends Error {
 
 const IGNORE = new Set(['node_modules']);
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+// Any non-Markdown file can be an attachment (images, video, audio, PDFs, documents…).
+const isAttachment = (name) => !/\.md$/i.test(name) && !name.startsWith('.');
 export const ATTACHMENTS = 'attachments';
 const posix = path.posix;
 
@@ -240,7 +242,7 @@ export class Vault {
         if (/\.md$/i.test(e.name)) {
           const title = e.name.slice(0, -3);
           pages.push({ type: 'page', title, path: rel, children: [], t: await stamp(rel), own: title.toLowerCase() === own });
-        } else if (IMAGE_EXT.test(e.name)) files.push(rel);
+        } else if (isAttachment(e.name)) files.push(rel);
       }
     }
     // Notion-like ordering inside each group: oldest first, so new items show up at the bottom.
@@ -277,7 +279,7 @@ export class Vault {
       if (e.name.startsWith('.') || IGNORE.has(e.name)) continue;
       const rel = joinRel(relDir, e.name);
       if (e.isDirectory()) await this.listImages(rel, out);
-      else if (IMAGE_EXT.test(e.name)) out.push(rel);
+      else if (isAttachment(e.name)) out.push(rel);
     }
     return out;
   }
@@ -560,12 +562,13 @@ export class Vault {
 
   // ---- attachments ----
   async saveAttachment(buf, filename, mime) {
-    if (!/^image\//.test(mime || '')) throw new HttpError(415, 'Only images can be attached');
     if (!buf || !buf.length) throw new HttpError(400, 'Empty file');
     const ext = (path.extname(filename || '').slice(1) || MIME_EXT[mime] || 'png').toLowerCase();
     let stem = path.basename(filename || '', path.extname(filename || ''));
+    const isImage = /^image\//.test(mime || '') || IMAGE_EXT.test(filename || '');
+    const fallback = isImage ? `Pasted image ${compactStamp()}` : `Attachment ${compactStamp()}`;
     // Clipboard images arrive as "image.png" — use Obsidian's naming instead.
-    stem = !stem || /^image$/i.test(stem) ? `Pasted image ${compactStamp()}` : sanitizeTitle(stem) || `Pasted image ${compactStamp()}`;
+    stem = !stem || /^image$/i.test(stem) ? fallback : sanitizeTitle(stem) || fallback;
     let name = `${stem}.${ext}`;
     for (let n = 1; await this.exists(this.abs(`${ATTACHMENTS}/${name}`)); n++) name = `${stem} ${n}.${ext}`;
     const rel = `${ATTACHMENTS}/${name}`;
@@ -589,9 +592,14 @@ export class Vault {
       }
       for (const r of [normRel(joinRel(pageDir, raw)), normRel(raw)]) if (r) paths.add(r);
     }
-    for (const m of body.matchAll(/!\[\[([^\]|#\n]+)/g)) {
+    // ![[file.mp4]] embeds and [[attachments/report.pdf]] links to non-Markdown files.
+    for (const m of body.matchAll(/!?\[\[([^\]|#\n]+)/g)) {
       const t = m[1].trim().replace(/\\$/, '');
-      if (IMAGE_EXT.test(t)) names.add(t.toLowerCase());
+      if (!/\.[a-z0-9]{1,5}$/i.test(t) || /\.md$/i.test(t)) continue;
+      if (t.includes('/')) {
+        const r = normRel(t);
+        if (r) paths.add(r);
+      } else names.add(t.toLowerCase());
     }
     return { paths, names };
   }
@@ -617,7 +625,7 @@ export class Vault {
         removed.push(...hit);
       }
     }
-    removed = [...new Set(removed)].filter((p) => IMAGE_EXT.test(p));
+    removed = [...new Set(removed)].filter((p) => isAttachment(posix.basename(p)));
     if (!removed.length) return;
 
     // Only pen images no other page mentions (a conservative filename match).
@@ -631,6 +639,76 @@ export class Vault {
       if (texts.some((t) => needles.some((n) => t.includes(n)))) continue;
       await this.penImage(p);
     }
+  }
+
+  // ---- search ----
+  // Matches page names, folder names, front matter and page text. Every word in the query must
+  // appear somewhere in the page; name matches rank first, then front matter, then text.
+  async search(query, limit = 60) {
+    const norm = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const terms = [...new Set(norm(query).split(/\s+/).filter(Boolean))];
+    if (!terms.length) return [];
+    const results = [];
+
+    const walkDirs = async (relDir = '') => {
+      let entries;
+      try {
+        entries = await fs.readdir(this.abs(relDir), { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.') || IGNORE.has(e.name) || (!relDir && e.name === ATTACHMENTS)) continue;
+        const rel = joinRel(relDir, e.name);
+        const n = norm(e.name);
+        if (terms.every((t) => n.includes(t))) results.push({ type: 'folder', path: rel, title: e.name, where: ['name'], score: 900 + (n.startsWith(terms[0]) ? 50 : 0) });
+        await walkDirs(rel);
+      }
+    };
+    await walkDirs();
+
+    for (const rel of await this.listMarkdown()) {
+      const text = await this.readCached(rel);
+      if (text == null) continue;
+      const { fm, body } = splitFrontMatter(text);
+      const title = posix.basename(stripMd(rel));
+      const clean = searchableText(body);
+      const nTitle = norm(title);
+      const nFm = norm(fm || '');
+      const nBody = norm(clean);
+      if (!terms.every((t) => nTitle.includes(t) || nFm.includes(t) || nBody.includes(t))) continue;
+      const inTitle = terms.filter((t) => nTitle.includes(t)).length;
+      const inFm = terms.filter((t) => nFm.includes(t)).length;
+      const inBody = terms.filter((t) => nBody.includes(t)).length;
+      const where = [inTitle && 'name', inFm && 'properties', inBody && 'content'].filter(Boolean);
+      const hits = terms.reduce((c, t) => c + Math.min(20, nBody.split(t).length - 1), 0);
+      const score = inTitle * 300 + (nTitle === terms.join(' ') ? 400 : nTitle.startsWith(terms[0]) ? 100 : 0) + inFm * 40 + inBody * 10 + hits;
+      // A short excerpt around the first match: from the text, else the matching front-matter line.
+      let snippet = '';
+      const first = terms.map((t) => nBody.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+      if (first != null) {
+        const start = Math.max(0, first - 60);
+        snippet = (start > 0 ? '…' : '') + clean.slice(start, start + 180).trim() + (start + 180 < clean.length ? '…' : '');
+      } else if (inFm) {
+        snippet = (fm || '').split(/\r?\n/).find((l) => terms.some((t) => norm(l).includes(t))) || '';
+      } else snippet = clean.slice(0, 140) + (clean.length > 140 ? '…' : '');
+      results.push({ type: 'page', path: rel, title, where, snippet, score });
+    }
+    results.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, undefined, { numeric: true }));
+    return results.slice(0, limit);
+  }
+
+  // Page text cached by modification time, so repeated searches are fast.
+  async readCached(rel) {
+    this.readCache ??= new Map();
+    const abs = this.abs(rel);
+    const st = await fs.stat(abs).catch(() => null);
+    if (!st) return null;
+    const hit = this.readCache.get(rel);
+    if (hit && hit.mtime === st.mtimeMs) return hit.text;
+    const text = await fs.readFile(abs, 'utf8').catch(() => null);
+    if (text != null) this.readCache.set(rel, { mtime: st.mtimeMs, text });
+    return text;
   }
 
   // ---- image holding pen ----
@@ -691,6 +769,22 @@ export class Vault {
       if (changed) await this.savePen(m);
     });
   }
+}
+
+// Markdown → readable plain text for search and result snippets.
+function searchableText(md) {
+  return md
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/!\[\[[^\]]*\]\]/g, ' ')
+    .replace(/\[\[([^\]|]+?)(?:\\?\|([^\]]*))?\]\]/g, (m, t, a) => a || posix.basename(t))
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]\s+\[[ xX]\]|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^\|?\s*:?-{3,}.*$/gm, ' ')
+    .replace(/[|*_`~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // Re-point relative Markdown links/images after a file moves from one folder to another.

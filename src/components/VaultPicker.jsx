@@ -66,6 +66,21 @@ export default function VaultPicker({ current, onClose, onOpened }) {
           </div>
         )}
 
+        {window.localNotesNative?.pickFolder && (
+          <div className="vp-native">
+            <button
+              className="btn primary"
+              onClick={async () => {
+                const p = await window.localNotesNative.pickFolder();
+                if (p) open(p);
+              }}
+            >
+              Choose a folder…
+            </button>
+            <span className="muted">or browse below</span>
+          </div>
+        )}
+
         <div className="vp-label">Browse</div>
         <form
           className="vp-pathbar"

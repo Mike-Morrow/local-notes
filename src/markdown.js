@@ -8,6 +8,7 @@
 //   - [ ] / - [x]                            -> to-dos
 
 import MarkdownIt from 'markdown-it';
+import { mediaKind } from './editor/media.js';
 import {
   basename,
   dirname,
@@ -77,21 +78,35 @@ function mapOutsideCode(text, fn) {
   return out.join('\n');
 }
 
+// A [[link]] / ![[embed]] target that names a non-Markdown file (attachment).
+const isFileTarget = (t) => /\.[a-z0-9]{1,5}$/i.test(t.trim()) && !/\.md$/i.test(t.trim());
+const resolveAttachment = (target, ctx) => {
+  const t = target.trim().replace(/\\$/, '');
+  if (t.includes('/') && ctx.files.includes(t)) return t;
+  return resolveFile(t, ctx.files) || t;
+};
+const fileChipHtml = (src, label) =>
+  `<a data-ln-file="${esc(src)}"${label ? ` data-label="${esc(label)}"` : ''}>${esc(label || basename(src))}</a>`;
+
 function preprocess(s, ctx) {
-  // Obsidian embeds: ![[image.png|300]] -> standard image; ![[Note]] -> embedded page link
+  // Obsidian embeds: ![[image.png|300]] -> standard image; ![[clip.mp4]] -> player;
+  // ![[report.pdf]] -> file chip; ![[Note]] -> embedded page link
   s = s.replace(/!\[\[([^\]|#\n]+)((?:#[^\]|\n]*)?)(?:\|([^\]\n]*))?\]\]/g, (m, target, anchor, opt) => {
-    if (/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target.trim())) {
+    const kind = mediaKind(target.trim());
+    if (kind === 'image') {
       const file = resolveFile(target, ctx.files);
       if (!file) return m;
       return `![${opt ? `|${opt}` : ''}](${encodeMdPath(`/${file}`)})`;
     }
+    if (kind === 'video' || kind === 'audio') return `<span data-ln-media="${kind}" data-src="${esc(resolveAttachment(target, ctx))}"></span>`;
+    if (isFileTarget(target)) return fileChipHtml(resolveAttachment(target, ctx), opt);
     return linkHtml(target, anchor, opt, true, ctx);
   });
   // Crop comments travel inside the alt text until the image renderer picks them up.
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]*)\)<!--\s*ln:crop=([\d.,]+)\s*-->/g, '![$1|crop=$3]($2)');
   // Wiki links
   s = s.replace(/\[\[([^\]|#\n]+)((?:#[^\]|\n]*)?)(?:\|([^\]\n]*))?\]\]/g, (m, target, anchor, alias) =>
-    linkHtml(target, anchor, alias, false, ctx),
+    isFileTarget(target) ? fileChipHtml(resolveAttachment(target, ctx), alias) : linkHtml(target, anchor, alias, false, ctx),
   );
   return s;
 }
@@ -281,6 +296,10 @@ function serializeInlineNode(n, ctx) {
   switch (n.type) {
     case 'hardBreak':
       return ctx.inTable ? '<br>' : '  \n';
+    case 'fileAttachment': {
+      const { src, name } = n.attrs;
+      return `[[${src}${name && name !== basename(src) ? `|${name}` : ''}]]`;
+    }
     case 'pageLink': {
       const { path, target, anchor, label, embed } = n.attrs;
       const t = path ? linkTarget(path, ctx.pages) : target || '';
@@ -357,6 +376,8 @@ function serializeBlock(node, ctx, prev) {
       return serializeList(node, ctx, (i, item) => `${bullet} [${item.attrs.checked ? 'x' : ' '}] `);
     case 'imageGroup':
       return serializeImages(node.attrs.images, ctx);
+    case 'mediaBlock':
+      return isExternal(node.attrs.src) ? `![](${node.attrs.src})` : `![[${node.attrs.src}]]`;
     case 'table':
       return serializeTable(node, ctx);
     default:

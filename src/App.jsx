@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { bridge } from './bridge.js';
+import Search from './components/Search.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import VaultPicker from './components/VaultPicker.jsx';
 import PageEditor from './editor/Editor.jsx';
 import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
-import { findChain, flattenPages, hashFor, pathFromHash, titleOf } from './paths.js';
+import { dirname, findChain, flattenPages, hashFor, pathFromHash, titleOf } from './paths.js';
+import { applyTheme, getTheme, nextTheme } from './theme.js';
 
 let pageKey = 0;
 
@@ -29,6 +31,14 @@ export default function App() {
   const [focusTitle, setFocusTitle] = useState(null);
   const [toolbarSlot, setToolbarSlot] = useState(null);
   const [conflict, setConflict] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [theme, setTheme] = useState(getTheme);
+  const cycleTheme = () =>
+    setTheme((t) => {
+      const n = nextTheme(t);
+      applyTheme(n);
+      return n;
+    });
 
   const editorRef = useRef(null);
   const pageRef = useRef(null);
@@ -366,16 +376,41 @@ export default function App() {
     }
   };
 
-  // Cmd/Ctrl+S saves immediately instead of opening the browser's save dialog.
+  // ⌘S saves immediately (instead of the browser's save dialog); ⌘P / ⇧⌘F open search.
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         editorRef.current?.flush();
+      } else if (mod && !e.altKey && (e.key.toLowerCase() === 'p' || (e.shiftKey && e.key.toLowerCase() === 'f'))) {
+        e.preventDefault();
+        setSearchOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ---- desktop app (Electron) menu bar ----
+  // New pages/folders go in the folder you're looking at (or the top level).
+  const contextFolder = () => {
+    const r = routeRef.current;
+    if (isFolderRoute(r)) return folderOfRoute(r);
+    return pageRef.current ? dirname(pageRef.current.path) || null : null;
+  };
+  const menuRef = useRef(null);
+  menuRef.current = (action) => {
+    if (action === 'new-page') createPage(null, { folder: contextFolder() });
+    else if (action === 'new-folder') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'new-folder', parent: contextFolder() } }));
+    else if (action === 'open-vault') setPicker(true);
+    else if (action === 'search') setSearchOpen(true);
+    else if (action === 'toggle-theme') cycleTheme();
+  };
+  useEffect(() => window.localNotesNative?.onMenu((a) => menuRef.current(a)), []);
+  // Lets the desktop app save open pages before it quits.
+  useEffect(() => {
+    window.__flushNotes = () => editorRef.current?.flush();
   }, []);
 
   // Keep the browser tab's title in sync, so tabs are easy to tell apart.
@@ -406,10 +441,12 @@ export default function App() {
         onAddSubpage={(p) => createPage(p)}
         onDeletePage={deletePage}
         onSwitchVault={() => setPicker(true)}
+        onSearch={() => setSearchOpen(true)}
       />
       <main className="main">
         <header className="topbar">
           <Breadcrumbs chain={chain} onOpen={navigate} onOpenFolder={openFolder} />
+          <span className="topbar-spacer" />
           <span className={`save-status ${status}`}>
             {status === 'saving' || status === 'dirty'
               ? 'Saving…'
@@ -419,6 +456,7 @@ export default function App() {
                   ? 'Not saved — changed elsewhere'
                   : ''}
           </span>
+          <ThemeToggle theme={theme} onClick={cycleTheme} />
         </header>
         <div className="toolbar-slot" ref={setToolbarSlot} />
         <div className="scroller">
@@ -508,6 +546,7 @@ export default function App() {
           )}
         </div>
       </main>
+      {searchOpen && <Search onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={() => window.location.reload()} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
@@ -515,6 +554,36 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+const THEME_ICONS = {
+  system: (
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="4" width="20" height="13" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  ),
+  light: (
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  ),
+  dark: (
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" />
+    </svg>
+  ),
+};
+const THEME_LABEL = { system: 'Match system', light: 'Light', dark: 'Dark' };
+
+function ThemeToggle({ theme, onClick }) {
+  const next = nextTheme(theme);
+  return (
+    <button className="theme-toggle" onClick={onClick} title={`Theme: ${THEME_LABEL[theme]} — click for ${THEME_LABEL[next]}`} aria-label={`Theme: ${THEME_LABEL[theme]}`}>
+      {THEME_ICONS[theme]}
+    </button>
   );
 }
 

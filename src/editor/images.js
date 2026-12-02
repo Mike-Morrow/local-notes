@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { fileUrl } from '../paths.js';
+import { mediaKind } from './media.js';
 
 export const IMG_MIME = 'application/x-local-notes-image';
 export const GAP = 8;
@@ -60,7 +61,34 @@ export function blockDropPos(view, event) {
   return $p.after(1);
 }
 
-// Paste / drop / slash-command entry point.
+// Paste / drop / toolbar entry point for any files: images become image blocks, video and
+// audio become players, anything else becomes a file chip.
+export async function insertFiles(editor, files, pos = null) {
+  const list = [...files];
+  if (!list.length) return;
+  if (list.every((f) => mediaKind(f) === 'image')) return insertImageFiles(editor, list, pos);
+  const uploaded = [];
+  for (const f of list) {
+    const kind = mediaKind(f);
+    if (kind === 'image') uploaded.push({ kind, image: await uploadImage(f) });
+    else uploaded.push({ kind, path: (await api.uploadAttachment(f)).path, name: f.name });
+  }
+  if (editor.isDestroyed) return;
+  // Only plain files, at the cursor: insert them inline, in the text.
+  if (pos == null && uploaded.every((u) => u.kind === 'file')) {
+    const content = uploaded.flatMap((u) => [{ type: 'fileAttachment', attrs: { src: u.path } }, { type: 'text', text: ' ' }]);
+    editor.chain().focus().insertContent(content).run();
+    return;
+  }
+  const blocks = uploaded.map((u) => {
+    if (u.kind === 'image') return { type: 'imageGroup', attrs: { images: [u.image] } };
+    if (u.kind === 'video' || u.kind === 'audio') return { type: 'mediaBlock', attrs: { src: u.path, kind: u.kind } };
+    return { type: 'paragraph', content: [{ type: 'fileAttachment', attrs: { src: u.path } }] };
+  });
+  if (pos != null) editor.chain().insertContentAt(pos, blocks).focus().run();
+  else editor.chain().focus().insertContent(blocks).run();
+}
+
 export async function insertImageFiles(editor, files, pos = null) {
   const imgs = [];
   for (const f of files) imgs.push(await uploadImage(f));
@@ -104,11 +132,11 @@ export function moveImageToBlock(editor, payload, insertAt) {
   editor.view.dispatch(tr);
 }
 
-export function pickImageFiles() {
+export function pickFiles(accept = '') {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    if (accept) input.accept = accept;
     input.multiple = true;
     input.onchange = () => resolve([...input.files]);
     input.click();

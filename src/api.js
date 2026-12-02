@@ -27,6 +27,7 @@ export const api = {
   openVault: (path, create = false) => req('POST', '/api/vault/open', { path, create }),
   listDir: (path) => req('GET', `/api/fs/list${path ? `?path=${q(path)}` : ''}`),
   tree: () => req('GET', '/api/tree'),
+  search: (q) => req('GET', `/api/search?q=${q ? encodeURIComponent(q) : ''}`),
   changes: (since) => req('GET', `/api/changes?client=${CLIENT_ID}${since != null ? `&since=${since}` : ''}`),
   getPage: (path) => req('GET', `/api/page?path=${q(path)}`),
   savePage: (path, body, { keepalive = false, base = null, force = false } = {}) =>

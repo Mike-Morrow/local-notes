@@ -19,8 +19,9 @@ import { LinkShortcut, PageLink, TrailingNode } from './extensions.js';
 import Toolbar from './Toolbar.jsx';
 import TableControls, { TableKeys } from './TableControls.jsx';
 import { ImageGroup } from './ImageGroup.jsx';
-import { IMG_MIME, blockDropPos, insertImageFiles, isImageFile, moveImageToBlock } from './images.js';
-import { AtMention, SlashCommand, WikiMention } from './menus.jsx';
+import { IMG_MIME, blockDropPos, insertFiles, moveImageToBlock } from './images.js';
+import { FileAttachment, MediaBlock } from './media.js';
+import { AtMention, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
 
@@ -78,7 +79,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: '#2383e2', width: 3 } }),
       Placeholder.configure({
-        placeholder: ({ node }) => (node.type.name === 'heading' ? `Heading ${node.attrs.level}` : "Write, or type '/' for commands…"),
+        placeholder: ({ node }) => (node.type.name === 'heading' ? `Heading ${node.attrs.level}` : 'Write something… (type @ to link a page)'),
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -91,8 +92,9 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       TableCell,
       PageLink,
       ImageGroup,
+      MediaBlock,
+      FileAttachment,
       TrailingNode,
-      SlashCommand,
       AtMention,
       WikiMention,
     ],
@@ -100,10 +102,10 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     editorProps: {
       attributes: { class: 'ln-editor', spellcheck: 'true' },
       handlePaste: (_view, event) => {
-        const files = [...(event.clipboardData?.files || [])].filter(isImageFile);
+        const files = [...(event.clipboardData?.files || [])];
         if (!files.length) return false;
         event.preventDefault();
-        insertImageFiles(editorRef.current, files).catch((e) => onError?.(`Couldn't add image: ${e.message}`));
+        insertFiles(editorRef.current, files).catch((e) => onError?.(`Couldn't add file: ${e.message}`));
         return true;
       },
       handleDrop: (view, event) => {
@@ -116,10 +118,10 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
           } catch {}
           return true;
         }
-        const files = [...dt.files].filter(isImageFile);
+        const files = [...dt.files];
         if (!files.length) return false;
         event.preventDefault();
-        insertImageFiles(editorRef.current, files, blockDropPos(view, event)).catch((e) => onError?.(`Couldn't add image: ${e.message}`));
+        insertFiles(editorRef.current, files, blockDropPos(view, event)).catch((e) => onError?.(`Couldn't add file: ${e.message}`));
         return true;
       },
     },
@@ -229,6 +231,13 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     return true;
   };
   const onClick = (e) => {
+    // File chips open the file (a new tab in the browser; the default app on the desktop).
+    const file = e.target.closest?.('a.file-chip');
+    if (file) {
+      e.preventDefault();
+      window.open(file.getAttribute('href'), '_blank');
+      return;
+    }
     const mode = e.metaKey || e.ctrlKey ? 'tab' : e.shiftKey ? 'window' : null;
     openChip(e, mode);
   };

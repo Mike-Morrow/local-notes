@@ -4,10 +4,13 @@ A Notion-style note-taking app that runs **entirely on your own computer**, in y
 Your notes are plain Markdown files in a folder you choose — an
 [Obsidian](https://obsidian.md)-compatible vault — so they stay readable and portable forever.
 
-- ✍️ **Notion-like editing** — `/` command menu, Markdown shortcuts, a Substack-style formatting toolbar
+- ✍️ **Notion-like editing** — a Substack-style formatting toolbar and Markdown shortcuts
+- 🔎 **Search** — across page names, folder names, front matter and text (⌘P)
+- 🌗 **Light and dark mode** — or follow your system setting
 - 📁 **Pages and folders** — a sidebar that mirrors your vault on disk; nested sub-pages
 - 🔗 **Page links** — type `@` or `[[` to link pages; renames update links everywhere
 - 🖼️ **Images done right** — paste or drop, place side by side, resize and crop in place (non-destructive)
+- 🎬 **Media and files** — video and audio play inline; PDFs and other files attach as clickable chips
 - 📊 **Tables** — add, delete and drag rows/columns; resize columns
 - 🔄 **Works alongside Obsidian** — edits made in either app show up in the other
 - 🔒 **Private by design** — no accounts, no cloud, no telemetry; the server only listens on `localhost`
@@ -20,7 +23,8 @@ Your notes are plain Markdown files in a folder you choose — an
 ## Contents
 
 - [Quick start](#quick-start)
-- [Desktop icon (macOS)](#desktop-icon-macos)
+- [Desktop app (macOS)](#desktop-app-macos)
+- [Dock launcher for the browser version (macOS)](#dock-launcher-for-the-browser-version-macos)
 - [Using the app](#using-the-app)
 - [How your notes are stored](#how-your-notes-are-stored)
 - [Running, stopping and updating](#running-stopping-and-updating)
@@ -57,9 +61,53 @@ npm start -- ~/Documents/My\ Notes
 
 ---
 
-## Desktop icon (macOS)
+## Desktop app (macOS)
 
-Build a clickable **Local Notes** app for your Dock:
+Local Notes also runs as a standalone Mac app (built with [Electron](https://www.electronjs.org)):
+its own window and Dock icon, a native menu bar, and native window tabs. It's the same app and
+the same vault format — use either version, or both.
+
+**Build and install it** (Apple Silicon; about 2 minutes the first time):
+
+```sh
+npm install
+npm run app:dist       # → release/Local Notes-<version>-arm64.dmg (and a .zip)
+```
+
+Open the `.dmg` and drag **Local Notes** to Applications. Because the app isn't signed with a paid
+Apple Developer ID, the first time macOS may say it "can't be opened" or is from an
+"unidentified developer": **right-click the app → Open → Open** (or System Settings → Privacy &
+Security → *Open Anyway*). After that it opens normally. Building it yourself on your own Mac
+usually skips this prompt.
+
+To try it without packaging: `npm run app`.
+
+**In the desktop app:**
+
+| Menu | Shortcut |
+|---|---|
+| File → New Page (in the current folder) | ⌘N |
+| File → New Folder | ⌥⌘N |
+| File → New Tab (native macOS tab) | ⌘T |
+| File → New Window | ⇧⌘N |
+| File → Search… | ⌘P |
+| File → Open Vault… (native folder picker) | ⌘O |
+| File → Show Vault in Finder | |
+| View → Back / Forward | ⌘[ / ⌘] |
+| View → Toggle Dark Mode | ⇧⌘D |
+| Window → Merge All Windows, Show Tab Bar, … | (macOS) |
+
+⌘-click a page opens it in a new **tab**, ⇧-click in a new **window**; web links open in your
+default browser. The app remembers its window size and position, runs its own private server
+while it's open (on a random port), and stops it when you quit — it doesn't touch the browser
+version's port 4747.
+
+---
+
+## Dock launcher for the browser version (macOS)
+
+Prefer to use Local Notes in a browser tab? Build a clickable **Local Notes** icon for your Dock
+that starts the server and opens (or switches to) the browser tab:
 
 ```sh
 npm run make-launcher      # creates ~/Applications/Local Notes.app
@@ -96,7 +144,7 @@ open.
 | Create inside a folder | Hover the folder → **+** (new page), or **⋯** → New page / New folder |
 | Rename a folder | Folder **⋯** → Rename |
 | Rename a page | Edit the big title at the top of the page (the title *is* the file name) |
-| Add a sub-page | Page **⋯** → Add sub-page, or type `/page` inside a page |
+| Add a sub-page | Page **⋯** → Add sub-page, or toolbar **Link to page** → *New sub-page* |
 | Delete | **⋯** → Delete page / Delete folder (moved to the vault's `.trash`, never erased) |
 
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
@@ -127,10 +175,8 @@ version** or **Load the other version**.
 ### Writing and formatting
 
 - **Toolbar** (under the top bar): undo/redo, text style (normal, heading 1–3), bold, italic,
-  strikethrough, inline code, link, quote, bulleted/numbered/check lists, code block, divider,
-  image and table. Hover any button to see its shortcut.
-- **`/` menu:** type `/` for headings, lists, to-dos, quotes, code, tables, dividers, images and
-  sub-pages.
+  strikethrough, inline code, web link, **link to page**, quote, bulleted/numbered/check lists,
+  code block, divider, **upload media** and table. Hover any button to see its shortcut.
 - **Markdown shortcuts** at the start of a line: `# ` `## ` `### ` headings, `- ` bullets,
   `1. ` numbers, `[] ` to-do, `> ` quote, ```` ``` ```` code block, `---` divider. Inline:
   `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``.
@@ -141,14 +187,39 @@ version** or **Load the other version**.
 
 Everything saves automatically about half a second after you stop typing.
 
+### Search
+
+Press **⌘P** (Ctrl+P on Windows/Linux), or click **Search** at the top of the sidebar. It matches
+page names, folder names, front matter (properties like `tags:` or `author:`) and page text —
+every word you type must appear somewhere in the page, accents don't matter, and matches are
+highlighted. **↑/↓** to move, **Enter** to open, **⌘Enter** for a new tab, **⇧Enter** for a new
+window.
+
+### Light and dark mode
+
+The button at the top-right of the window cycles **Match system → Light → Dark**; your choice is
+remembered. (In the desktop app: View → Toggle Dark Mode, ⇧⌘D.)
+
 ### Links between pages
 
-Type **`@`** or **`[[`** and pick a page (or create a new one). Links appear as page chips; click
+Use the toolbar's **Link to page** button (search your pages, or create a new sub-page — with text
+selected, that text becomes the link), or type **`@`** or **`[[`** and pick a page. Links appear as page chips; click
 one to open that page. Renaming or moving a page updates links to it across the whole vault.
+
+### Media and files
+
+The toolbar's **Upload media** button (📎), pasting, or dragging files in all work for any file:
+
+- **Images** become image blocks (see below).
+- **Video and audio** (mp4, mov, webm, mp3, wav, m4a, …) play inline, with a *Remove* button.
+- **Other files** (PDFs, documents, spreadsheets, zips, …) appear as a 📎 chip; click it to open the
+  file (a browser tab, or its default app in the desktop app).
+
+Files are saved in the vault's `attachments/` folder.
 
 ### Images
 
-- **Add:** paste (⌘V), drag files in, or use the toolbar / `/image`.
+- **Add:** paste (⌘V), drag files in, or use the toolbar's **Upload media** button.
 - **Side by side:** drag an image onto the left or right half of another image, or select an image
   and paste a new one. Images in a row share the same height.
 - **Select:** click an image to select just that one (blue ring; the others fade). Click the
@@ -161,7 +232,7 @@ one to open that page. Renaming or moving a page updates links to it across the 
 
 ### Tables
 
-Insert with the toolbar or `/table`. **Tab** moves between cells. Hover a table for controls:
+Insert with the toolbar. **Tab** moves between cells. Hover a table for controls:
 
 - **+** bars on the right and bottom add a column or row; the **trash icons** beside them delete
   the row/column containing the cursor (or the last one) — hovering one highlights what it will
@@ -213,13 +284,15 @@ Format details, all chosen to stay compatible with Obsidian:
 
 - **Links** are `[[Page]]` (or `[[Folder/Page]]` when the name is ambiguous).
 - **Images** are standard Markdown with Obsidian's `|width` syntax and paths relative to the page.
+- **Video/audio** are Obsidian embeds (`![[attachments/clip.mp4]]`) and **other files** are links
+  (`[[attachments/report.pdf]]`), so they play/open in Obsidian too.
   Several images in one paragraph form a side-by-side row (Obsidian shows them side by side too).
 - **Crops and table column widths** are stored in HTML comments (`<!--ln:…-->`) that Obsidian
   ignores, so Obsidian shows the uncropped image and default column widths.
 - **Sub-pages:** adding the first sub-page to `Ideas.md` turns it into `Ideas/Ideas.md` (with image
   paths adjusted). Older layouts with `Ideas.md` *beside* an `Ideas/` folder are moved inside
   automatically when a vault opens.
-- **Removed images:** when you remove an image from a page and no other page uses it, it moves to
+- **Removed attachments:** when you remove an image or file from a page and no other page uses it, it moves to
   `.trash/attachments`. Undo (or pasting it elsewhere) brings it straight back; it is deleted for
   good after 7 days. Deleting a page never touches its images.
 
@@ -236,7 +309,9 @@ desktop launcher writes its log to `~/.local-notes/server.log`.
 | `npm run serve` | Start without rebuilding or opening a browser (after a build) |
 | `npm run build` | Build the web app into `dist/` |
 | `npm run stop` | Stop a running Local Notes server (macOS/Linux) |
-| `npm run make-launcher` | Create/refresh the macOS Dock app |
+| `npm run make-launcher` | Create/refresh the macOS Dock launcher (browser version) |
+| `npm run app` | Run the desktop app from source |
+| `npm run app:dist` | Build the desktop app → `release/*.dmg` and `release/*.zip` |
 
 Use a different port with `PORT=5000 npm start`.
 
@@ -294,15 +369,20 @@ the build, and a small [Express](https://expressjs.com) server for file access.
 
 ```
 server/
-  index.js        HTTP API, vault mounting, change feed, static files
+  app.js          HTTP API, vault mounting, change feed, static files (startServer())
+  index.js        command-line entry point
   vault.js        everything that touches the disk: tree, pages, folders, links, images, trash
+electron/
+  main.js         desktop app: windows, native tabs, menu bar, starts the server
+  preload.cjs     the small bridge the web app uses for menu commands and the folder picker
 src/
   App.jsx         app shell: routing, sidebar, title, breadcrumbs, page operations
   markdown.js     Markdown ⇄ editor conversion (the on-disk format lives here)
-  editor/         Tiptap editor, toolbar, slash/@ menus, image blocks, table controls
-  components/     sidebar and vault picker
+  editor/         Tiptap editor, toolbar, @ menu, image/media blocks, table controls
+  components/     sidebar, search, vault picker
 scripts/
-  make-launcher.sh   builds the macOS Dock app
+  make-launcher.sh   builds the macOS Dock launcher for the browser version
+  make-icon.sh       renders the app icon (build/icon.icns)
 ```
 
 ---
