@@ -631,3 +631,13 @@ a.crumb.folder:hover { background: var(--hover); }
 .ln-editor a.file-chip:hover { background: var(--active); }
 .ln-editor a.file-chip.ProseMirror-selectednode { box-shadow: 0 0 0 2px var(--accent-soft); }
 .file-chip-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- collapsible sidebar (focused writing) ---------- */
+.sidebar { transition: margin-left 0.2s ease, opacity 0.2s ease; }
+.app.sidebar-collapsed .sidebar { margin-left: -248px; opacity: 0; pointer-events: none; }
+.sidebar-toggle {
+  width: 30px; height: 30px; margin-left: -6px; border-radius: 6px; display: grid; place-items: center;
+  color: var(--muted); flex: 0 0 auto;
+}
+.sidebar-toggle:hover { background: var(--hover); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }

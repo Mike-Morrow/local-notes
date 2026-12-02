@@ -32,6 +32,23 @@ export default function App() {
   const [toolbarSlot, setToolbarSlot] = useState(null);
   const [conflict, setConflict] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Sidebar can be hidden for focused writing (⌘\); remembered per device.
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem('local-notes:sidebar') !== 'closed';
+    } catch {
+      return true;
+    }
+  });
+  const toggleSidebar = useCallback((force) => {
+    setSidebarOpen((o) => {
+      const next = typeof force === 'boolean' ? force : !o;
+      try {
+        localStorage.setItem('local-notes:sidebar', next ? 'open' : 'closed');
+      } catch {}
+      return next;
+    });
+  }, []);
   const [theme, setTheme] = useState(getTheme);
   const cycleTheme = () =>
     setTheme((t) => {
@@ -386,6 +403,9 @@ export default function App() {
       } else if (mod && !e.altKey && (e.key.toLowerCase() === 'p' || (e.shiftKey && e.key.toLowerCase() === 'f'))) {
         e.preventDefault();
         setSearchOpen(true);
+      } else if (mod && e.key === '\\') {
+        e.preventDefault();
+        toggleSidebar();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -402,7 +422,11 @@ export default function App() {
   const menuRef = useRef(null);
   menuRef.current = (action) => {
     if (action === 'new-page') createPage(null, { folder: contextFolder() });
-    else if (action === 'new-folder') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'new-folder', parent: contextFolder() } }));
+    else if (action === 'toggle-sidebar') toggleSidebar();
+    else if (action === 'new-folder') {
+      toggleSidebar(true); // the new folder's name is typed in the sidebar
+      window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'new-folder', parent: contextFolder() } }));
+    }
     else if (action === 'open-vault') setPicker(true);
     else if (action === 'search') setSearchOpen(true);
     else if (action === 'toggle-theme') cycleTheme();
@@ -428,7 +452,7 @@ export default function App() {
   const chain = crumbPath ? findChain(tree?.pages || [], crumbPath) : [];
 
   return (
-    <div className="app">
+    <div className={`app${sidebarOpen ? '' : ' sidebar-collapsed'}`}>
       <Sidebar
         vault={vault}
         nodes={tree?.pages || []}
@@ -445,6 +469,19 @@ export default function App() {
       />
       <main className="main">
         <header className="topbar">
+          <button
+            className="sidebar-toggle"
+            onClick={() => toggleSidebar()}
+            title={`${sidebarOpen ? 'Hide' : 'Show'} sidebar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}\\)`}
+            aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+            aria-pressed={!sidebarOpen}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+              {sidebarOpen ? <path d="m15.5 10-2 2 2 2" /> : <path d="m13.5 10 2 2-2 2" />}
+            </svg>
+          </button>
           <Breadcrumbs chain={chain} onOpen={navigate} onOpenFolder={openFolder} />
           <span className="topbar-spacer" />
           <span className={`save-status ${status}`}>

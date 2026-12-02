@@ -197,6 +197,7 @@ function buildMenu() {
           },
         },
         { type: 'separator' },
+        { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+\\', click: () => send('toggle-sidebar') },
         { label: 'Toggle Dark Mode', accelerator: 'Shift+CmdOrCtrl+D', click: () => send('toggle-theme') },
         { type: 'separator' },
         { role: 'reload' },

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9ecf0"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)"/>
+  <g transform="translate(512 540) scale(1.06) translate(-526 -506)">
+    <g fill="#000">
+      <!-- tail -->
+      <path d="M338 688 L232 798 C220 811 232 826 247 817 L376 738 Z"/>
+      <!-- body -->
+      <path d="M462 452 C388 470 328 560 296 652 C278 708 284 752 316 760 C380 774 482 768 552 742 C630 712 670 636 662 556 C654 486 604 438 544 438 C512 438 486 444 462 452 Z"/>
+      <!-- head -->
+      <path d="M470 340 C478 300 520 286 556 288 C612 290 652 330 656 380 C660 430 622 466 568 470 C516 474 470 448 462 404 C458 382 462 360 470 340 Z"/>
+      <!-- swept-back crest feathers -->
+      <path d="M540 292 C500 280 452 278 412 262 C440 286 462 300 478 312 C446 312 418 318 392 334 C428 334 452 340 468 348 C444 358 426 372 414 392 C440 382 462 380 474 384 L500 330 Z"/>
+      <!-- beak -->
+      <path d="M636 352 C700 362 790 378 882 394 C790 402 700 412 640 424 Z"/>
+      <!-- legs -->
+      <path d="M500 752 L530 820 M554 748 L584 816" stroke="#000" stroke-width="16" stroke-linecap="round" fill="none"/>
+      <!-- feet gripping a perch -->
+      <path d="M488 834 Q540 802 604 832" stroke="#000" stroke-width="14" stroke-linecap="round" fill="none"/>
+    </g>
+    <g fill="#fff">
+      <!-- white throat patch sweeping back to the nape -->
+      <path d="M648 418 C632 472 570 504 504 502 C474 501 454 488 448 468 C498 478 572 466 620 424 C630 416 640 414 648 418 Z"/>
+      <!-- wing highlight -->
+      <path d="M618 520 C644 570 636 642 586 694 C580 699 572 694 577 687 C614 632 624 576 608 526 Z"/>
+      <!-- eye ring -->
+      <circle cx="600" cy="366" r="25"/>
+    </g>
+    <circle cx="600" cy="366" r="15" fill="#000"/>
+  </g>
+</svg>

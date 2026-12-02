@@ -94,6 +94,7 @@ To try it without packaging: `npm run app`.
 | File → Open Vault… (native folder picker) | ⌘O |
 | File → Show Vault in Finder | |
 | View → Back / Forward | ⌘[ / ⌘] |
+| View → Toggle Sidebar | ⌘\\ |
 | View → Toggle Dark Mode | ⇧⌘D |
 | Window → Merge All Windows, Show Tab Bar, … | (macOS) |
 
@@ -149,6 +150,12 @@ open.
 
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
 (see [How your notes are stored](#how-your-notes-are-stored)).
+
+### Focused writing
+
+Hide the sidebar with the button at the top-left of the window or **⌘\\** (Ctrl+\\ on
+Windows/Linux; in the desktop app also View → Toggle Sidebar). The page re-centres; the same
+button or shortcut brings the sidebar back, and the app remembers your choice.
 
 ### Tabs and windows
 
