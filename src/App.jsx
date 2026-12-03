@@ -6,7 +6,13 @@ import Sidebar from './components/Sidebar.jsx';
 import VaultPicker from './components/VaultPicker.jsx';
 import PageEditor from './editor/Editor.jsx';
 import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
-import { dirname, findChain, flattenPages, hashFor, pathFromHash, titleOf } from './paths.js';
+import { dirname, findChain, flattenPages, hashFor, isFolderNote, pathFromHash, titleOf } from './paths.js';
+
+// After opening a different vault, reload without the previous vault's page in the address.
+const reloadFresh = () => {
+  history.replaceState(null, '', window.location.pathname);
+  window.location.reload();
+};
 import { applyTheme, getTheme, nextTheme } from './theme.js';
 
 let pageKey = 0;
@@ -146,12 +152,26 @@ export default function App() {
       await flushSoon();
       try {
         const p = await api.getPage(route);
-        if (!cancelled) {
-          bridge.currentPath = p.path;
-          setStatus('saved');
-          setConflict(false);
-          setPage({ ...p, key: ++pageKey });
+        if (cancelled) return;
+        // A missing page is only OK as the not-yet-written note of a folder that exists
+        // (e.g. a folder made in Obsidian). Anything else is a stale address: leave it.
+        const folderNote = isFolderNote(route) && findNode(tree.pages, dirname(route))?.type === 'folder';
+        if (!p.exists && !folderNote) {
+          showError(`“${titleOf(route)}” isn't in this vault.`);
+          const first = flattenPages(tree.pages)[0];
+          if (first) replaceRoute(first.path);
+          else {
+            history.replaceState(null, '', window.location.pathname);
+            routeRef.current = null;
+            setRoute(null);
+            setPage(null);
+          }
+          return;
         }
+        bridge.currentPath = p.path;
+        setStatus('saved');
+        setConflict(false);
+        setPage({ ...p, key: ++pageKey });
       } catch (e) {
         if (!cancelled) showError(e.message);
       }
@@ -445,7 +465,7 @@ export default function App() {
 
   // ---- render ----
   if (vault === undefined) return <div className="loading" />;
-  if (!vault) return <VaultPicker onOpened={() => window.location.reload()} />;
+  if (!vault) return <VaultPicker onOpened={reloadFresh} />;
 
   const folderRoute = isFolderRoute(route) ? folderOfRoute(route) : null;
   const crumbPath = page?.path || folderRoute;
@@ -584,7 +604,7 @@ export default function App() {
         </div>
       </main>
       {searchOpen && <Search onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
-      {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={() => window.location.reload()} />}
+      {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={reloadFresh} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
           {toast}
