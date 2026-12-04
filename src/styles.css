@@ -641,3 +641,98 @@ a.crumb.folder:hover { background: var(--hover); }
 }
 .sidebar-toggle:hover { background: var(--hover); color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+
+/* ---------- pinned pages, hover delete ---------- */
+.pinned { margin-bottom: 6px; }
+.pinned-row { cursor: grab; }
+.pinned-row .tree-link { cursor: pointer; }
+.pinned-row .pin-icon { color: var(--faint); }
+.pinned-row.dragging { opacity: 0.4; }
+.pinned-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.pinned-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.tree-actions button { display: grid; place-items: center; }
+.tree-actions .tree-delete:hover { background: rgba(235, 87, 87, 0.14); color: var(--danger); }
+
+/* ---------- right-click menu, selected row, undo notice ---------- */
+.tree-menu.context-menu { position: fixed; right: auto; z-index: 90; min-width: 200px; }
+.tree-menu.context-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.tree-menu.context-menu kbd { font-family: var(--font); font-size: 12px; color: var(--faint); }
+.tree-menu.context-menu .danger kbd { color: inherit; opacity: 0.7; }
+.tree-row.menu-open { background: var(--hover); }
+/* The row you clicked is "selected": ⌫ deletes it, ↑/↓ move. */
+.tree-row:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent-soft); }
+.tree-link:focus { outline: none; }
+.tree-link:focus-visible { outline: none; }
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast-action {
+  color: #8cc4ff; font-weight: 600; padding: 2px 6px; border-radius: 4px; margin: -2px -6px -2px 0;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.12); }
+.btn.primary:hover, .crop-actions .primary:hover { background: var(--accent); filter: brightness(0.92); }
+
+/* ---------- appearance popover ---------- */
+.appearance { position: relative; flex: 0 0 auto; }
+.theme-toggle.open { background: var(--active); color: var(--text); }
+.appearance-pop {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 70; width: 252px; padding: 10px;
+  background: var(--popover); box-shadow: var(--shadow); border-radius: 10px; display: flex; flex-direction: column; gap: 12px;
+}
+.ap-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--hover); padding: 3px; border-radius: 8px; }
+.ap-modes button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 4px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
+.ap-modes button.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.ap-row { display: flex; flex-direction: column; gap: 6px; }
+.ap-label { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
+.ap-value { color: var(--faint); font-size: 12px; }
+.ap-swatch { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px var(--border); }
+.ap-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 6px; outline: none; cursor: pointer; margin: 0; }
+.ap-hue { background: linear-gradient(to right, hsl(0 72% 52%), hsl(60 72% 48%), hsl(120 60% 42%), hsl(180 65% 42%), hsl(240 70% 58%), hsl(300 65% 52%), hsl(360 72% 52%)); }
+.ap-warmth { background: linear-gradient(to right, hsl(215 45% 82%), hsl(0 0% 92%), hsl(38 75% 80%)); }
+.ap-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.ap-slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 1px solid rgba(0, 0, 0, 0.25); }
+.ap-reset { align-self: flex-start; font-size: 12px; color: var(--faint); padding: 2px 4px; border-radius: 4px; }
+.ap-reset:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.ap-reset:disabled { opacity: 0.5; cursor: default; }
+.ap-intensity { background: linear-gradient(to right, hsl(0 0% 90%), hsl(var(--ap-hue) 75% 60%)); }
+.ap-warmth { background: linear-gradient(to right, hsl(212 80% 70%), hsl(0 0% 92%), hsl(34 95% 65%)); }
+
+/* ---------- theme presets ---------- */
+.appearance-pop { width: 296px; }
+.ap-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px 4px; }
+.ap-preset { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 3px 2px; border-radius: 8px; }
+.ap-preset:hover { background: var(--hover); }
+.ap-swatch-preview {
+  position: relative; display: block; width: 46px; height: 32px; border-radius: 6px; overflow: hidden;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.ap-preset.on .ap-swatch-preview { box-shadow: 0 0 0 2px var(--accent); }
+.ap-sw-side { position: absolute; left: 0; top: 0; bottom: 0; width: 13px; }
+.ap-sw-lines { position: absolute; left: 18px; right: 5px; top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.ap-sw-lines span { display: block; height: 3px; border-radius: 2px; width: 100%; }
+.ap-sw-lines span:nth-child(2) { width: 70%; }
+.ap-sw-lines .ap-sw-accent { width: 40%; height: 4px; }
+.ap-preset-name { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.ap-preset.on .ap-preset-name { color: var(--text); font-weight: 600; }
+.ap-customize {
+  display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); padding: 4px 4px; border-radius: 6px;
+  border-top: 1px solid var(--border); margin-top: 2px; padding-top: 10px; border-radius: 0;
+}
+.ap-customize:hover { color: var(--text); }
+.ap-customize svg { transition: transform 0.15s ease; }
+.ap-customize.open svg { transform: rotate(90deg); }
+.ap-custom-tag { margin-left: auto; font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 4px; }
+
+/* ---------- collapsible "Pinned" / "Pages" lists ---------- */
+.section-toggle { display: flex; align-items: center; gap: 5px; color: inherit; font: inherit; padding: 2px 4px 2px 0; border-radius: 4px; margin-left: -14px; }
+.section-toggle:hover { color: var(--text); }
+.section-toggle svg { opacity: 0; transition: transform 0.15s ease, opacity 0.12s ease; }
+.sidebar-label:hover .section-toggle svg, .section-toggle.collapsed svg { opacity: 1; }
+.section-toggle.collapsed svg { transform: rotate(-90deg); }
+.section-hidden { font-size: 11px; color: var(--faint); font-weight: 400; background: var(--hover); padding: 0 6px; border-radius: 4px; }
+/* the heading toggle isn't one of the small icon buttons in the label row */
+.sidebar-label .section-toggle {
+  width: auto; height: auto; font-size: 12px; font-weight: 500; color: var(--faint); opacity: 1 !important; background: none;
+}
+.sidebar-label .section-toggle:hover { background: none; color: var(--text); }

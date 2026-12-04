@@ -8,12 +8,16 @@ import PageEditor from './editor/Editor.jsx';
 import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
 import { dirname, findChain, flattenPages, hashFor, isFolderNote, pathFromHash, titleOf } from './paths.js';
 
+// Is the user typing somewhere (editor, title, an input)? Then ⌘Z belongs to that field.
+const isTyping = (el) => !!(el instanceof Element && el.closest('.ProseMirror, input, textarea, [contenteditable="true"]'));
+
 // After opening a different vault, reload without the previous vault's page in the address.
 const reloadFresh = () => {
   history.replaceState(null, '', window.location.pathname);
   window.location.reload();
 };
-import { applyTheme, getTheme, nextTheme } from './theme.js';
+import Appearance from './components/Appearance.jsx';
+import { applyAppearance, getAppearance, nextMode, subscribe as onAppearance } from './theme.js';
 
 let pageKey = 0;
 
@@ -55,13 +59,10 @@ export default function App() {
       return next;
     });
   }, []);
-  const [theme, setTheme] = useState(getTheme);
-  const cycleTheme = () =>
-    setTheme((t) => {
-      const n = nextTheme(t);
-      applyTheme(n);
-      return n;
-    });
+  const [appearance, setAppearance] = useState(getAppearance);
+  const changeAppearance = (next) => setAppearance(applyAppearance(next));
+  useEffect(() => onAppearance(setAppearance), []); // e.g. the saved look arriving at startup
+  const cycleTheme = () => setAppearance((a) => applyAppearance({ ...a, mode: nextMode(a.mode) }));
 
   const editorRef = useRef(null);
   const pageRef = useRef(null);
@@ -343,6 +344,17 @@ export default function App() {
     }
   };
 
+  // ---- pinned pages (shown first in the sidebar; drag to reorder) ----
+  const setPins = async (pins) => {
+    setTree((t) => (t ? { ...t, pins } : t)); // show the new order immediately
+    try {
+      await api.setPins(pins);
+    } catch (e) {
+      showError(e.message);
+    }
+    await loadTree().catch(() => {});
+  };
+
   // ---- folders ----
   const createFolder = async (parent) => {
     try {
@@ -378,12 +390,45 @@ export default function App() {
     }
   };
 
-  const deleteFolder = async (path) => {
-    if (!window.confirm(`Move the folder “${titleOf(path)}” and everything in it to the vault trash?`)) return;
+  // ---- delete with undo ----
+  // Deletes move things to the vault's .trash without asking; the notice (or ⌘Z outside the
+  // editor) puts them back exactly where they were, pins included.
+  const undoRef = useRef(null);
+  const showUndo = (msg) => {
+    setToast({ msg, action: { label: 'Undo', fn: () => undoDeleteRef.current() } });
+    clearTimeout(showError.t);
+    showError.t = setTimeout(() => setToast(null), 8000);
+  };
+  const undoDelete = async () => {
+    const u = undoRef.current;
+    if (!u) return;
+    undoRef.current = null;
+    setToast(null);
     try {
-      await api.deleteFolder(path);
+      await api.restore(u.trashed, u.path);
+      if (JSON.stringify(u.pins) !== JSON.stringify(treeRef.current?.pins || [])) await api.setPins(u.pins).catch(() => {});
+      await loadTree();
+      if (u.reopen) {
+        if (isFolderRoute(u.reopen)) openFolder(folderOfRoute(u.reopen));
+        else navigate(u.reopen);
+      }
+    } catch (e) {
+      showError(`Couldn't undo: ${e.message}`);
+    }
+  };
+  const undoDeleteRef = useRef(undoDelete);
+  undoDeleteRef.current = undoDelete;
+
+  const deleteFolder = async (path) => {
+    try {
+      const pins = treeRef.current?.pins || [];
       const cur = routeRef.current;
-      if (cur && cur.startsWith(`${path}/`)) {
+      const inside = cur && cur.startsWith(`${path}/`);
+      if (inside) await flushSoon();
+      const r = await api.deleteFolder(path);
+      undoRef.current = r.trashed ? { path, trashed: r.trashed, pins, reopen: inside ? cur : null } : null;
+      if (r.trashed) showUndo(`Moved the folder “${titleOf(path)}” to the trash`);
+      if (inside) {
         setPage(null);
         pageRef.current = null;
         await loadTree();
@@ -395,11 +440,15 @@ export default function App() {
   };
 
   const deletePage = async (path) => {
-    if (!window.confirm(`Move the page “${titleOf(path)}” to the vault trash?`)) return;
     try {
       const chain = findChain(treeRef.current?.pages || [], path).filter((n) => n.type !== 'folder');
       const parent = chain.length > 1 ? chain[chain.length - 2].path : null;
-      await api.deletePage(path);
+      const pins = treeRef.current?.pins || [];
+      const isOpen = pageRef.current?.path === path;
+      if (isOpen) await flushSoon(); // trash the latest version
+      const r = await api.deletePage(path);
+      undoRef.current = r.trashed ? { path, trashed: r.trashed, pins, reopen: isOpen ? path : null } : null;
+      if (r.trashed) showUndo(`Moved “${titleOf(path)}” to the trash`);
       const cur = pageRef.current?.path;
       if (cur && cur === path) {
         setPage(null);
@@ -423,9 +472,17 @@ export default function App() {
       } else if (mod && !e.altKey && (e.key.toLowerCase() === 'p' || (e.shiftKey && e.key.toLowerCase() === 'f'))) {
         e.preventDefault();
         setSearchOpen(true);
+      } else if (mod && e.altKey && e.code === 'Backslash') {
+        // ⌥⌘\ hides/shows the page lists (keeps titles private while screen sharing).
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'toggle-lists' } }));
       } else if (mod && e.key === '\\') {
         e.preventDefault();
         toggleSidebar();
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && undoRef.current && !isTyping(e.target)) {
+        // ⌘Z outside the editor/text fields undoes the last delete.
+        e.preventDefault();
+        undoDeleteRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -441,14 +498,26 @@ export default function App() {
   };
   const menuRef = useRef(null);
   menuRef.current = (action) => {
+    if (action && typeof action === 'object' && action.type === 'replace-word') {
+      // Spelling suggestion picked from the right-click menu.
+      const inEditor = document.activeElement?.closest?.('.ProseMirror');
+      if (inEditor && editorRef.current?.replaceWord(action.misspelled, action.word, { x: action.x, y: action.y })) return;
+      document.execCommand('insertText', false, action.word); // title or another text field
+      return;
+    }
     if (action === 'new-page') createPage(null, { folder: contextFolder() });
     else if (action === 'toggle-sidebar') toggleSidebar();
+    else if (action === 'toggle-lists') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'toggle-lists' } }));
     else if (action === 'new-folder') {
       toggleSidebar(true); // the new folder's name is typed in the sidebar
       window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'new-folder', parent: contextFolder() } }));
     }
     else if (action === 'open-vault') setPicker(true);
     else if (action === 'search') setSearchOpen(true);
+    else if (action === 'undo') {
+      if (undoRef.current && !isTyping(document.activeElement)) undoDeleteRef.current();
+      else document.execCommand('undo');
+    } else if (action === 'redo') document.execCommand('redo');
     else if (action === 'toggle-theme') cycleTheme();
   };
   useEffect(() => window.localNotesNative?.onMenu((a) => menuRef.current(a)), []);
@@ -486,6 +555,8 @@ export default function App() {
         onDeletePage={deletePage}
         onSwitchVault={() => setPicker(true)}
         onSearch={() => setSearchOpen(true)}
+        pins={tree?.pins || []}
+        onSetPins={setPins}
       />
       <main className="main">
         <header className="topbar">
@@ -513,7 +584,7 @@ export default function App() {
                   ? 'Not saved — changed elsewhere'
                   : ''}
           </span>
-          <ThemeToggle theme={theme} onClick={cycleTheme} />
+          <Appearance value={appearance} onChange={changeAppearance} />
         </header>
         <div className="toolbar-slot" ref={setToolbarSlot} />
         <div className="scroller">
@@ -607,40 +678,21 @@ export default function App() {
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={reloadFresh} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
-          {toast}
+          {typeof toast === 'string' ? toast : toast.msg}
+          {toast.action && (
+            <button
+              className="toast-action"
+              onClick={(e) => {
+                e.stopPropagation();
+                toast.action.fn();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>
-  );
-}
-
-const THEME_ICONS = {
-  system: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="4" width="20" height="13" rx="2" />
-      <path d="M8 21h8M12 17v4" />
-    </svg>
-  ),
-  light: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-    </svg>
-  ),
-  dark: (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" />
-    </svg>
-  ),
-};
-const THEME_LABEL = { system: 'Match system', light: 'Light', dark: 'Dark' };
-
-function ThemeToggle({ theme, onClick }) {
-  const next = nextTheme(theme);
-  return (
-    <button className="theme-toggle" onClick={onClick} title={`Theme: ${THEME_LABEL[theme]} — click for ${THEME_LABEL[next]}`} aria-label={`Theme: ${THEME_LABEL[theme]}`}>
-      {THEME_ICONS[theme]}
-    </button>
   );
 }
 

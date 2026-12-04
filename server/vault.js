@@ -211,7 +211,54 @@ export class Vault {
   async tree() {
     const files = [];
     const pages = await this.scanDir('', files);
-    return { pages, files };
+    return { pages, files, pins: await this.existingPins() };
+  }
+
+  // ---- pinned pages ----
+  // Stored inside the vault (hidden from Obsidian) so pins travel with the vault.
+  pinsAbs() {
+    return path.join(this.root, '.local-notes', 'pins.json');
+  }
+
+  async loadPins() {
+    try {
+      const v = JSON.parse(await fs.readFile(this.pinsAbs(), 'utf8'));
+      return Array.isArray(v) ? v.filter((p) => typeof p === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async savePins(list) {
+    await fs.mkdir(path.dirname(this.pinsAbs()), { recursive: true });
+    await fs.writeFile(this.pinsAbs(), JSON.stringify(list, null, 2));
+  }
+
+  async existingPins() {
+    const out = [];
+    for (const p of await this.loadPins()) if (/\.md$/i.test(p) && (await this.exists(this.abs(p)))) out.push(p);
+    return out;
+  }
+
+  // Replace the pin list (also how pins are reordered).
+  async setPins(list) {
+    if (!Array.isArray(list)) throw new HttpError(400, 'Expected a list of pages');
+    const clean = [];
+    for (const p of list) {
+      if (typeof p !== 'string' || !/\.md$/i.test(p) || clean.includes(p)) continue;
+      if (await this.exists(this.pageAbs(p))) clean.push(p);
+    }
+    await this.savePins(clean);
+    return clean;
+  }
+
+  // Keep pins pointing at the right files after pages move or are deleted.
+  // fn(path) returns the new path, the same path, or null to drop the pin.
+  async remapPins(fn) {
+    const pins = await this.loadPins();
+    if (!pins.length) return;
+    const next = [...new Set(pins.map(fn).filter(Boolean))];
+    if (JSON.stringify(next) !== JSON.stringify(pins)) await this.savePins(next);
   }
 
   // Mirrors the disk: { type: 'folder', path: 'Projects', children } and
@@ -369,6 +416,7 @@ export class Vault {
       this.noteWrite(leafAbs);
       await fs.unlink(leafAbs);
       this.lastTouched = await this.rewriteLinks(leafRel, noteRel, null, null);
+      await this.remapPins((p) => (p === leafRel ? noteRel : p));
     }
     return noteRel;
   }
@@ -437,6 +485,7 @@ export class Vault {
       const inner = this.abs(`${newDir}/${posix.basename(oldDir)}.md`);
       if (await this.exists(inner)) await this.move(inner, this.abs(newRel));
       const touched = await this.rewriteLinks(rel, newRel, oldDir, newDir);
+      await this.remapPins((p) => (p === rel ? newRel : p.startsWith(`${oldDir}/`) ? newDir + p.slice(oldDir.length) : p));
       return { path: newRel, title: clean, touched, dirMove: { from: oldDir, to: newDir } };
     }
 
@@ -450,6 +499,9 @@ export class Vault {
     const hasLegacy = await this.exists(this.abs(legacyDir));
     if (hasLegacy) await this.move(this.abs(legacyDir), this.abs(stripMd(newRel)));
     const touched = await this.rewriteLinks(rel, newRel, hasLegacy ? legacyDir : null, hasLegacy ? stripMd(newRel) : null);
+    await this.remapPins((p) =>
+      p === rel ? newRel : hasLegacy && p.startsWith(`${legacyDir}/`) ? stripMd(newRel) + p.slice(legacyDir.length) : p,
+    );
     return { path: newRel, title: clean, touched, dirMove: hasLegacy ? { from: legacyDir, to: stripMd(newRel) } : null };
   }
 
@@ -499,7 +551,32 @@ export class Vault {
     const trash = path.join(this.root, '.trash');
     await fs.mkdir(trash, { recursive: true });
     const base = posix.basename(stripMd(rel));
-    if (await this.exists(this.abs(rel))) await this.move(this.abs(rel), path.join(trash, `${base} ${compactStamp()}.md`));
+    let trashed = null;
+    if (await this.exists(this.abs(rel))) {
+      trashed = await this.uniqueTrashName(`${base} ${compactStamp()}.md`);
+      await this.move(this.abs(rel), this.abs(trashed));
+    }
+    await this.remapPins((p) => (p === rel ? null : p));
+    return { trashed };
+  }
+
+  async uniqueTrashName(name) {
+    const ext = path.extname(name);
+    const stem = name.slice(0, name.length - ext.length);
+    let candidate = `.trash/${name}`;
+    for (let n = 1; await this.exists(this.abs(candidate)); n++) candidate = `.trash/${stem} ${n}${ext}`;
+    return candidate;
+  }
+
+  // Undo a delete: move a trashed page or folder back to where it was.
+  async restoreFromTrash(trashed, dest) {
+    const t = normRel(String(trashed || ''));
+    const d = normRel(String(dest || ''));
+    if (!t || !t.startsWith('.trash/') || !d || d.startsWith('.')) throw new HttpError(400, 'Nothing to restore');
+    if (!(await this.exists(this.abs(t)))) throw new HttpError(404, 'It is no longer in the trash');
+    if (await this.exists(this.abs(d))) throw new HttpError(409, `Something named “${posix.basename(d)}” is already there`);
+    await this.move(this.abs(t), this.abs(d));
+    return { path: d };
   }
 
   // ---- folders ----
@@ -550,6 +627,7 @@ export class Vault {
       note = { from: oldNote, to: newNote };
     }
     const touched = await this.rewriteLinks(oldNote, newNote, oldDir, newDir);
+    await this.remapPins((p) => (p === oldNote ? newNote : p.startsWith(`${oldDir}/`) ? newDir + p.slice(oldDir.length) : p));
     return { path: newDir, note, touched };
   }
 
@@ -557,7 +635,10 @@ export class Vault {
     const { clean, abs } = await this.folderAbs(rel);
     const trash = path.join(this.root, '.trash');
     await fs.mkdir(trash, { recursive: true });
-    await this.move(abs, path.join(trash, `${posix.basename(clean)} ${compactStamp()}`));
+    const trashed = await this.uniqueTrashName(`${posix.basename(clean)} ${compactStamp()}`);
+    await this.move(abs, this.abs(trashed));
+    await this.remapPins((p) => (p.startsWith(`${clean}/`) ? null : p));
+    return { trashed };
   }
 
   // ---- attachments ----

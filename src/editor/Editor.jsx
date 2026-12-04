@@ -77,7 +77,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: '#2383e2', width: 3 } }),
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: 'var(--accent)', width: 3 } }),
       Placeholder.configure({
         placeholder: ({ node }) => (node.type.name === 'heading' ? `Heading ${node.attrs.level}` : 'Write something… (type @ to link a page)'),
       }),
@@ -173,6 +173,40 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       ed.view.focus(); // TipTap focuses on the next frame; focus now so no keystrokes are lost
     },
     // After a page is renamed, point links to it (and its sub-pages) at the new path.
+    // Spelling fix from the right-click menu: replace the misspelled word at (or next to) the
+    // cursor. Goes through the editor, so it saves and can be undone like any edit.
+    replaceWord: (misspelled, replacement, at) => {
+      const ed = editorRef.current;
+      if (!ed || !misspelled) return false;
+      let pos = ed.state.selection.from;
+      if (at) {
+        const hit = ed.view.posAtCoords({ left: at.x, top: at.y });
+        if (hit) pos = hit.pos;
+      }
+      const $p = ed.state.doc.resolve(pos);
+      const parent = $p.parent;
+      if (!parent.isTextblock) return false;
+      // One character per position (inline chips count as one), so offsets map to positions.
+      const text = parent.textBetween(0, parent.content.size, undefined, '\ufffc');
+      const isWordChar = (c) => /[\p{L}\p{N}'’-]/u.test(c);
+      let s = $p.parentOffset;
+      let e = $p.parentOffset;
+      while (s > 0 && isWordChar(text[s - 1])) s--;
+      while (e < text.length && isWordChar(text[e])) e++;
+      if (text.slice(s, e) !== misspelled) {
+        // Not exactly under the cursor: use the nearest occurrence in this paragraph.
+        let best = -1;
+        for (let i = text.indexOf(misspelled); i >= 0; i = text.indexOf(misspelled, i + 1)) {
+          if (best < 0 || Math.abs(i - $p.parentOffset) < Math.abs(best - $p.parentOffset)) best = i;
+        }
+        if (best < 0) return false;
+        s = best;
+        e = best + misspelled.length;
+      }
+      const start = $p.start();
+      ed.chain().focus().insertContentAt({ from: start + s, to: start + e }, replacement).run();
+      return true;
+    },
     // The page itself moved (e.g. it became a folder page when it got its first sub-page).
     setPath: (p) => {
       pathRef.current = p;

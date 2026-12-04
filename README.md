@@ -6,7 +6,7 @@ Your notes are plain Markdown files in a folder you choose — an
 
 - ✍️ **Notion-like editing** — a Substack-style formatting toolbar and Markdown shortcuts
 - 🔎 **Search** — across page names, folder names, front matter and text (⌘P)
-- 🌗 **Light and dark mode** — or follow your system setting
+- 🎨 **Your colors** — light/dark/auto, an accent color, and cool-to-warm background tones
 - 📁 **Pages and folders** — a sidebar that mirrors your vault on disk; nested sub-pages
 - 🔗 **Page links** — type `@` or `[[` to link pages; renames update links everywhere
 - 🖼️ **Images done right** — paste or drop, place side by side, resize and crop in place (non-destructive)
@@ -95,11 +95,13 @@ To try it without packaging: `npm run app`.
 | File → Show Vault in Finder | |
 | View → Back / Forward | ⌘[ / ⌘] |
 | View → Toggle Sidebar | ⌘\\ |
+| View → Hide / Show Page List | ⌥⌘\\ |
 | View → Toggle Dark Mode | ⇧⌘D |
 | Window → Merge All Windows, Show Tab Bar, … | (macOS) |
 
 ⌘-click a page opens it in a new **tab**, ⇧-click in a new **window**; web links open in your
-default browser. The app remembers its window size and position, runs its own private server
+default browser. Right-click a misspelled (underlined) word for spelling suggestions and
+*Add to Dictionary*, along with Cut / Copy / Paste. The app remembers its window size and position, runs its own private server
 while it's open (on a random port), and stops it when you quit — it doesn't touch the browser
 version's port 4747.
 
@@ -142,11 +144,14 @@ open.
 | To… | Do this |
 |---|---|
 | Create a page or folder | **New page** / **New folder** at the bottom of the sidebar (or the icons beside "Pages") |
-| Create inside a folder | Hover the folder → **+** (new page), or **⋯** → New page / New folder |
-| Rename a folder | Folder **⋯** → Rename |
+| Options for a page or folder | **Right-click** it (open in new tab/window, pin, add sub-page, rename, delete…) |
+| Create inside a folder | Hover the folder → **+** (new page), or right-click → New page / New folder |
+| Rename a folder | Right-click → Rename |
 | Rename a page | Edit the big title at the top of the page (the title *is* the file name) |
-| Add a sub-page | Page **⋯** → Add sub-page, or toolbar **Link to page** → *New sub-page* |
-| Delete | **⋯** → Delete page / Delete folder (moved to the vault's `.trash`, never erased) |
+| Add a sub-page | Right-click → Add sub-page, or toolbar **Link to page** → *New sub-page* |
+| Delete | Click a page or folder in the sidebar to select it, then press **⌫** (or right-click → Delete). It moves to the vault's `.trash`; **Undo** in the notice, or **⌘Z**, puts it back |
+| Move the selection | **↑ / ↓** while a sidebar row is selected |
+| Pin a page to the top | Right-click → Pin to top. Drag pinned pages to reorder them; hover one to unpin |
 
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
 (see [How your notes are stored](#how-your-notes-are-stored)).
@@ -156,6 +161,13 @@ Adding a sub-page to a page turns it into a folder holding the page and its sub-
 Hide the sidebar with the button at the top-left of the window or **⌘\\** (Ctrl+\\ on
 Windows/Linux; in the desktop app also View → Toggle Sidebar). The page re-centres; the same
 button or shortcut brings the sidebar back, and the app remembers your choice.
+
+### Screen sharing: hide your note list
+
+Click the **Pinned** or **Pages** heading in the sidebar to hide that list (click again to show
+it), or press **⌥⌘\\** (desktop app: View → Hide / Show Page List) to hide or show both at once.
+The sidebar stays open, nobody sees your other notes' titles, and the note you're on stays
+visible. The app remembers which lists are hidden.
 
 ### Tabs and windows
 
@@ -202,10 +214,24 @@ every word you type must appear somewhere in the page, accents don't matter, and
 highlighted. **↑/↓** to move, **Enter** to open, **⌘Enter** for a new tab, **⇧Enter** for a new
 window.
 
-### Light and dark mode
+### Appearance
 
-The button at the top-right of the window cycles **Match system → Light → Dark**; your choice is
-remembered. (In the desktop app: View → Toggle Dark Mode, ⇧⌘D.)
+The button at the top-right of the window opens a small **Appearance** panel. Pick one of the
+ready-made **themes** — Default (follows your system's light/dark setting), Paper, Sage, Lavender,
+Ocean, Graphite, Midnight, Forest, Espresso and Plum — or open **Customize** to set your own:
+
+- **Mode** — Auto (follows your system), Light or Dark
+- **Color** — the theme's color: it tints the page, sidebar and panels, and sets the accent used
+  for links, selections, highlights and buttons
+- **Intensity** — how strongly the backgrounds take on that color (0 = neutral)
+- **Warmth** — shifts everything from cool blue-grey, through neutral, to warm paper
+  (double-click the slider to return to neutral)
+- **Reset colors** — back to the original look
+
+Changes apply as you drag. Your look is remembered automatically (in the app's settings,
+`~/.local-notes/config.json`), so it's there the next time you open the app — and the desktop and
+browser versions share it. (In the desktop app, View → Toggle Dark Mode, ⇧⌘D,
+cycles the mode.)
 
 ### Links between pages
 
@@ -299,6 +325,8 @@ Format details, all chosen to stay compatible with Obsidian:
 - **Sub-pages:** adding the first sub-page to `Ideas.md` turns it into `Ideas/Ideas.md` (with image
   paths adjusted). Older layouts with `Ideas.md` *beside* an `Ideas/` folder are moved inside
   automatically when a vault opens.
+- **Pinned pages** are listed in `.local-notes/pins.json` inside the vault (hidden from Obsidian), so
+  they travel with the vault; they follow pages that are renamed or moved.
 - **Removed attachments:** when you remove an image or file from a page and no other page uses it, it moves to
   `.trash/attachments`. Undo (or pasting it elsewhere) brings it straight back; it is deleted for
   good after 7 days. Deleting a page never touches its images.

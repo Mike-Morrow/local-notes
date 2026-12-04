@@ -4,7 +4,7 @@
 // native windows. ⌘-click / "Open in new tab" opens a native macOS window tab; ⇧-click /
 // "Open in new window" opens a separate window. Web links open in your default browser.
 
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import { startServer } from '../server/app.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === 'darwin';
 const REPO_URL = 'https://github.com/Mike-Morrow/local-notes';
+const APP_PORT = 47474; // the desktop app's own port (the browser version uses 4747)
 
 let server = null;
 let baseUrl = null;
@@ -124,9 +125,53 @@ function createWindow({ hash = '', tabOf = null, background = false, cascade = f
     if (isExternal(url)) shell.openExternal(url);
   });
 
+  win.webContents.on('context-menu', (_e, params) => {
+    const template = contextMenuTemplate(win, params);
+    if (template.length) Menu.buildFromTemplate(template).popup({ window: win });
+  });
+
   for (const ev of ['resized', 'moved', 'close']) win.on(ev, () => saveState(win));
   win.loadURL(`${baseUrl}/${hash}`);
   return win;
+}
+
+// Right-click menu for text: spelling suggestions, Add to Dictionary, cut/copy/paste, and web
+// links. (Electron shows no menu unless the app builds one. The sidebar has its own menus,
+// which stop this one from appearing.)
+function contextMenuTemplate(win, params) {
+  const wc = win.webContents;
+  const items = [];
+  const sep = () => items.length && items[items.length - 1].type !== 'separator' && items.push({ type: 'separator' });
+  if (params.misspelledWord) {
+    const suggestions = (params.dictionarySuggestions || []).slice(0, 6);
+    // The app swaps the word in itself (reliable in the rich-text editor, and undoable).
+    const replace = (word) => wc.send('menu', { type: 'replace-word', misspelled: params.misspelledWord, word, x: params.x, y: params.y });
+    if (suggestions.length) for (const word of suggestions) items.push({ label: word, click: () => replace(word) });
+    else items.push({ label: 'No Guesses Found', enabled: false });
+    sep();
+    items.push({ label: 'Add to Dictionary', click: () => wc.session.addWordToSpellCheckerDictionary(params.misspelledWord) });
+    sep();
+  }
+  if (params.linkURL && isExternal(params.linkURL)) {
+    items.push({ label: 'Open Link in Browser', click: () => shell.openExternal(params.linkURL) });
+    items.push({ label: 'Copy Link', click: () => clipboard.writeText(params.linkURL) });
+    sep();
+  }
+  const f = params.editFlags || {};
+  if (params.isEditable) {
+    items.push(
+      { role: 'cut', enabled: !!f.canCut },
+      { role: 'copy', enabled: !!f.canCopy },
+      { role: 'paste', enabled: !!f.canPaste },
+      { role: 'pasteAndMatchStyle', enabled: !!f.canPaste },
+      { type: 'separator' },
+      { role: 'selectAll', enabled: !!f.canSelectAll },
+    );
+  } else if (params.selectionText?.trim()) {
+    items.push({ role: 'copy' });
+  }
+  while (items.length && items[items.length - 1].type === 'separator') items.pop();
+  return items;
 }
 
 const currentHash = (win) => {
@@ -176,7 +221,22 @@ function buildMenu() {
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
     },
-    { role: 'editMenu' },
+    {
+      // Undo/Redo go through the app: with a note selected in the sidebar, Undo restores the
+      // last deleted note; while typing, it undoes text as usual.
+      label: 'Edit',
+      submenu: [
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
+        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: () => send('redo') },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'pasteAndMatchStyle' },
+        { role: 'delete' },
+        { role: 'selectAll' },
+      ],
+    },
     {
       label: 'View',
       submenu: [
@@ -198,6 +258,7 @@ function buildMenu() {
         },
         { type: 'separator' },
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+\\', click: () => send('toggle-sidebar') },
+        { label: 'Hide / Show Page List', accelerator: 'Alt+CmdOrCtrl+\\', click: () => send('toggle-lists') },
         { label: 'Toggle Dark Mode', accelerator: 'Shift+CmdOrCtrl+D', click: () => send('toggle-theme') },
         { type: 'separator' },
         { role: 'reload' },
@@ -235,10 +296,23 @@ ipcMain.handle('pick-folder', async (e) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// For automated tests: the right-click menu that would appear for given params (labels only).
+global.__contextMenuLabels = (params) =>
+  contextMenuTemplate(BrowserWindow.getAllWindows()[0], params).map((i) => i.label || i.role || i.type);
+global.__contextMenuClick = (params, label) =>
+  contextMenuTemplate(BrowserWindow.getAllWindows()[0], params).find((i) => i.label === label)?.click?.();
+
 // ---- lifecycle ----
 app.whenReady().then(async () => {
   try {
-    server = await startServer({ port: 0, hosts: ['127.0.0.1'], dist: path.join(app.getAppPath(), 'dist') });
+    // A fixed port keeps the app's address the same between launches, so things it remembers
+    // in the window (sidebar state, expanded folders, appearance) stick. Fall back to any port.
+    const dist = path.join(app.getAppPath(), 'dist');
+    try {
+      server = await startServer({ port: APP_PORT, hosts: ['127.0.0.1'], dist });
+    } catch {
+      server = await startServer({ port: 0, hosts: ['127.0.0.1'], dist });
+    }
   } catch (e) {
     dialog.showErrorBox('Local Notes could not start', String(e?.message || e));
     app.quit();

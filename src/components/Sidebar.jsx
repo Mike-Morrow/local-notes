@@ -1,9 +1,10 @@
 // Sidebar tree that mirrors the vault on disk:
 //   📁 folders — click to expand/collapse; hover for "new page here", ⋯ for subfolder/rename/delete
 //   📄 pages   — click to open; ⋯ for "add sub-page" / delete
-// Rows are real links: ⌘-click / middle-click / ⇧-click / right-click open them in a new tab or
-// window (a folder opens as a page listing its contents).
-import { useEffect, useRef, useState } from 'react';
+// Rows are real links: ⌘-click / middle-click / ⇧-click open them in a new tab or window (a folder
+// opens as a page listing its contents). Right-click a row for its options. A clicked row is
+// "selected": ⌫ / Delete moves it to the trash (undoable), ↑/↓ move the selection.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { folderHash, isPlainClick, openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { findChain } from '../paths.js';
 
@@ -45,6 +46,32 @@ const Icon = {
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
       <path d="M12 10v6M9 13h6" />
+    </svg>
+  ),
+  plus: (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  ),
+  folderPlain: (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+  ),
+  trash: (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    </svg>
+  ),
+  pin: (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 17v5M9 10.76V6h6v4.76l2.5 2.5V15h-11v-1.74z" />
+      <path d="M8 3h8" />
+    </svg>
+  ),
+  unpin: (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 17v5M15 9.34V6h1a2 2 0 0 0 0-4H7.89M2 2l20 20M9 9v1.76l-2.5 2.5V15h11" />
     </svg>
   ),
   chevron: (
@@ -96,9 +123,41 @@ export default function Sidebar({
   onDeletePage, // (pagePath)
   onSwitchVault,
   onSearch,
+  pins = [], // pinned page paths, in order
+  onSetPins, // (newOrder)
 }) {
   const [expanded, setExpanded] = useState(loadExpanded);
-  const [menu, setMenu] = useState(null); // path whose ⋯ menu is open
+  const [menu, setMenu] = useState(null); // right-click menu: { path, kind, x, y }
+  // Collapsible "Pinned" / "Pages" lists — e.g. to hide your note titles while screen sharing.
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return { pinned: false, pages: false, ...JSON.parse(localStorage.getItem('local-notes:hidden-lists') || '{}') };
+    } catch {
+      return { pinned: false, pages: false };
+    }
+  });
+  const saveHidden = (next) => {
+    setHidden(next);
+    try {
+      localStorage.setItem('local-notes:hidden-lists', JSON.stringify(next));
+    } catch {}
+  };
+  const toggleList = (key) => saveHidden({ ...hidden, [key]: !hidden[key] });
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  // ⌥⌘\ / View → Hide Page List: hide both lists, or show them if they're already hidden.
+  useEffect(() => {
+    const onEvent = (e) => {
+      if (e.detail?.action !== 'toggle-lists') return;
+      const h = hiddenRef.current;
+      const hideAll = !(h.pinned && h.pages);
+      saveHidden({ pinned: hideAll, pages: hideAll });
+    };
+    window.addEventListener('ln-sidebar', onEvent);
+    return () => window.removeEventListener('ln-sidebar', onEvent);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const menuEl = useRef(null);
+  const focusAfter = useRef(null); // row to select once the tree reloads
   const [renaming, setRenaming] = useState(null); // folder path being renamed
 
   const save = (set) => {
@@ -129,13 +188,70 @@ export default function Sidebar({
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
+    const onKey = (e) => e.key === 'Escape' && close();
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', close);
+    window.addEventListener('resize', close);
+    document.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('resize', close);
+      document.removeEventListener('scroll', close, true);
+    };
   }, [menu]);
+
+  // Keep the right-click menu on screen.
+  useLayoutEffect(() => {
+    const el = menuEl.current;
+    if (!el || !menu) return;
+    const r = el.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - r.width - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - r.height - 8))}px`;
+  }, [menu]);
+
+  // After a delete, select the row that took its place.
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    const el = document.querySelector(`.sidebar .tree-link[data-path="${CSS.escape(focusAfter.current)}"]`);
+    focusAfter.current = null;
+    el?.focus();
+  }, [nodes, pins]);
+
+  const openMenu = (e, path, kind) => {
+    e.preventDefault();
+    e.currentTarget.querySelector('.tree-link')?.focus();
+    setMenu({ path, kind, x: e.clientX, y: e.clientY });
+  };
+
+  // Keyboard on a selected row.
+  const onRowKey = (e, path, kind) => {
+    const links = () => [...document.querySelectorAll('.sidebar .tree-link[data-path]')];
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      const all = links();
+      const i = all.indexOf(e.currentTarget);
+      const next = all.slice(i + 1).find((l) => !l.dataset.path.startsWith(`${path}/`) && l.dataset.path !== path) || all[i - 1];
+      focusAfter.current = next?.dataset.path || null;
+      if (kind === 'folder') onDeleteFolder(path);
+      else onDeletePage(path);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const all = links();
+      all[all.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      setMenu({ path, kind, x: r.left + 24, y: r.bottom });
+    }
+  };
 
   const newFolder = async (parent) => {
     const p = await onCreateFolder(parent);
     if (!p) return;
+    if (hiddenRef.current.pages) saveHidden({ ...hiddenRef.current, pages: false }); // its name is typed in the list
     expand(parent, p);
     setRenaming(p);
   };
@@ -153,36 +269,71 @@ export default function Sidebar({
     onCreatePage(folder);
   };
 
-  const MenuButton = ({ path }) => (
-    <button
-      title="More"
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
-        e.stopPropagation();
-        setMenu(menu === path ? null : path);
-      }}
-    >
-      ⋯
-    </button>
-  );
-  const Menu = ({ items }) => (
-    <div className="tree-menu" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-      {items.map(([label, fn, danger], i) =>
-        label === '-' ? (
-          <div key={`sep${i}`} className="tree-menu-sep" />
-        ) : (
-        <button
-          key={label}
-          className={danger ? 'danger' : ''}
-          onClick={() => {
-            setMenu(null);
-            fn();
-          }}
-        >
-          {label}
-        </button>
-        ),
-      )}
+  // ---- pinned pages ----
+  const titleByPath = new Map();
+  (function walk(list) {
+    for (const n of list) {
+      if (n.type !== 'folder') titleByPath.set(n.path, n.title);
+      walk(n.children || []);
+    }
+  })(nodes);
+  const pinned = pins.filter((p) => titleByPath.has(p));
+  const isPinned = (p) => pinned.includes(p);
+  const pin = (p) => onSetPins([...pinned.filter((x) => x !== p), p]);
+  const unpin = (p) => onSetPins(pinned.filter((x) => x !== p));
+  const [dragPin, setDragPin] = useState(null); // { from, to } while reordering
+  const PIN_MIME = 'application/x-local-notes-pin';
+  const dropIndexFor = (e, i) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2 ? i : i + 1;
+  };
+  const movePin = (from, to) => {
+    if (to === from || to === from + 1) return;
+    const next = [...pinned];
+    const [m] = next.splice(from, 1);
+    next.splice(to > from ? to - 1 : to, 0, m);
+    onSetPins(next);
+  };
+
+  const menuItems = (m) => {
+    if (!m) return [];
+    if (m.kind === 'folder')
+      return [
+        ['Open in new tab', () => openInNewTab(folderHash(m.path))],
+        ['Open in new window', () => openInNewWindow(folderHash(m.path))],
+        ['-'],
+        ['New page', () => newPage(m.path)],
+        ['New folder', () => newFolder(m.path)],
+        ['Rename', () => setRenaming(m.path)],
+        ['-'],
+        ['Delete folder', () => onDeleteFolder(m.path), true, '⌫'],
+      ];
+    return [
+      isPinned(m.path) ? ['Unpin', () => unpin(m.path)] : ['Pin to top', () => pin(m.path)],
+      ['-'],
+      ['Open in new tab', () => openInNewTab(pageHash(m.path))],
+      ['Open in new window', () => openInNewWindow(pageHash(m.path))],
+      ...(m.kind === 'page' ? [['-'], ['Add sub-page', () => onAddSubpage(m.path)]] : []),
+      ['-'],
+      ['Delete page', () => onDeletePage(m.path), true, '⌫'],
+    ];
+  };
+
+  const SectionHeader = ({ id, label, children }) => (
+    <div className="sidebar-label">
+      <button
+        className={`section-toggle${hidden[id] ? ' collapsed' : ''}`}
+        onClick={() => toggleList(id)}
+        aria-expanded={!hidden[id]}
+        title={`${hidden[id] ? 'Show' : 'Hide'} ${label.toLowerCase()} (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌥⌘\\' : 'Ctrl+Alt+\\'} for both)`}
+      >
+        <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m4 6 4 4 4-4" />
+        </svg>
+        <span>{label}</span>
+        {hidden[id] && <span className="section-hidden">hidden</span>}
+      </button>
+      {children}
     </div>
   );
 
@@ -192,7 +343,11 @@ export default function Sidebar({
       const open = expanded.has(node.path);
       return (
         <div key={node.path}>
-          <div className={`tree-row is-folder${currentPath === `${node.path}/` ? ' active' : ''}`} style={pad}>
+          <div
+            className={`tree-row is-folder${currentPath === `${node.path}/` ? ' active' : ''}${menu?.path === node.path ? ' menu-open' : ''}`}
+            style={pad}
+            onContextMenu={(e) => openMenu(e, node.path, 'folder')}
+          >
             {renaming === node.path ? (
               <span className="tree-link">
                 <span className={`tree-chevron${open ? ' open' : ''}`}>{Icon.chevron}</span>
@@ -209,11 +364,14 @@ export default function Sidebar({
               <a
                 className="tree-link"
                 href={folderHash(node.path)}
+                data-path={node.path}
                 title={node.path}
                 draggable={false}
+                onKeyDown={(e) => onRowKey(e, node.path, 'folder')}
                 onClick={(e) => {
                   if (!isPlainClick(e)) return; // browser opens it in a new tab/window
                   e.preventDefault();
+                  e.currentTarget.focus();
                   toggle(node.path);
                 }}
               >
@@ -223,7 +381,6 @@ export default function Sidebar({
               </a>
             )}
             <span className="tree-actions">
-              <MenuButton path={node.path} />
               <button
                 title="New page in this folder"
                 onClick={(e) => {
@@ -234,20 +391,6 @@ export default function Sidebar({
                 +
               </button>
             </span>
-            {menu === node.path && (
-              <Menu
-                items={[
-                  ['Open in new tab', () => openInNewTab(folderHash(node.path))],
-                  ['Open in new window', () => openInNewWindow(folderHash(node.path))],
-                  ['-'],
-                  ['New page', () => newPage(node.path)],
-                  ['New folder', () => newFolder(node.path)],
-                  ['Rename', () => setRenaming(node.path)],
-                  ['-'],
-                  ['Delete folder', () => onDeleteFolder(node.path), true],
-                ]}
-              />
-            )}
           </div>
           {open && (
             <>
@@ -264,15 +407,22 @@ export default function Sidebar({
     }
     return (
       <div key={node.path}>
-        <div className={`tree-row is-page${node.path === currentPath ? ' active' : ''}`} style={pad}>
+        <div
+          className={`tree-row is-page${node.path === currentPath ? ' active' : ''}${menu?.path === node.path && menu.kind === 'page' ? ' menu-open' : ''}`}
+          style={pad}
+          onContextMenu={(e) => openMenu(e, node.path, 'page')}
+        >
           <a
             className="tree-link"
             href={pageHash(node.path)}
+            data-path={node.path}
             title={node.path}
             draggable={false}
+            onKeyDown={(e) => onRowKey(e, node.path, 'page')}
             onClick={(e) => {
               if (!isPlainClick(e)) return; // browser opens it in a new tab/window
               e.preventDefault();
+              e.currentTarget.focus();
               onOpen(node.path);
             }}
           >
@@ -280,21 +430,6 @@ export default function Sidebar({
             <span className="tree-icon">{Icon.page}</span>
             <span className="tree-title">{node.title}</span>
           </a>
-          <span className="tree-actions">
-            <MenuButton path={node.path} />
-          </span>
-          {menu === node.path && (
-            <Menu
-              items={[
-                ['Open in new tab', () => openInNewTab(pageHash(node.path))],
-                ['Open in new window', () => openInNewWindow(pageHash(node.path))],
-                ['-'],
-                ['Add sub-page', () => onAddSubpage(node.path)],
-                ['-'],
-                ['Delete page', () => onDeletePage(node.path), true],
-              ]}
-            />
-          )}
         </div>
       </div>
     );
@@ -318,28 +453,125 @@ export default function Sidebar({
         <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘P' : 'Ctrl+P'}</kbd>
       </button>
       <div className="sidebar-section">
-        <div className="sidebar-label">
-          <span>Pages</span>
+        {pinned.length > 0 && (
+          <div className="pinned">
+            <SectionHeader id="pinned" label="Pinned" />
+            {!hidden.pinned && (
+            <div className="tree" onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDragPin((d) => d && { ...d, to: null })}>
+              {pinned.map((p, i) => (
+                <div
+                  key={p}
+                  className={`tree-row is-page pinned-row${p === currentPath ? ' active' : ''}${dragPin?.from === i ? ' dragging' : ''}${
+                    dragPin && dragPin.to === i && dragPin.to !== dragPin.from && dragPin.to !== dragPin.from + 1 ? ' drop-before' : ''
+                  }${dragPin && i === pinned.length - 1 && dragPin.to === pinned.length && dragPin.from !== i ? ' drop-after' : ''}`}
+                  style={{ paddingLeft: 6 }}
+                  draggable
+                  title="Drag to reorder"
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(PIN_MIME, String(i));
+                    e.dataTransfer.effectAllowed = 'move';
+                    setDragPin({ from: i, to: null });
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragPin) return;
+                    e.preventDefault();
+                    const to = dropIndexFor(e, i);
+                    if (to !== dragPin.to) setDragPin({ ...dragPin, to });
+                  }}
+                  onDrop={(e) => {
+                    if (!dragPin) return;
+                    e.preventDefault();
+                    movePin(dragPin.from, dropIndexFor(e, i));
+                    setDragPin(null);
+                  }}
+                  onDragEnd={() => setDragPin(null)}
+                  onContextMenu={(e) => openMenu(e, p, 'pin')}
+                >
+                  <a
+                    className="tree-link"
+                    href={pageHash(p)}
+                    data-pin={p}
+                    draggable={false}
+                    onKeyDown={(e) => onRowKey(e, p, 'pin')}
+                    onClick={(e) => {
+                      if (!isPlainClick(e)) return;
+                      e.preventDefault();
+                      e.currentTarget.focus();
+                      onOpen(p);
+                    }}
+                  >
+                    <span className="tree-icon pin-icon">{Icon.pin}</span>
+                    <span className="tree-title">{titleByPath.get(p)}</span>
+                  </a>
+                  <span className="tree-actions">
+                    <button
+                      title="Unpin"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        unpin(p);
+                      }}
+                    >
+                      {Icon.unpin}
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+            )}
+          </div>
+        )}
+        <SectionHeader id="pages" label="Pages">
           <span className="sidebar-label-actions">
             <button title="New page" onClick={() => newPage(null)}>
-              {Icon.newPage}
+              {Icon.plus}
             </button>
             <button title="New folder" onClick={() => newFolder(null)}>
-              {Icon.newFolder}
+              {Icon.folderPlain}
             </button>
           </span>
-        </div>
-        <div className="tree">
-          {nodes.map((n) => renderNode(n, 0))}
-          {!nodes.length && <div className="tree-empty">No pages yet</div>}
-        </div>
+        </SectionHeader>
+        {!hidden.pages && (
+          <div className="tree">
+            {nodes.map((n) => renderNode(n, 0))}
+            {!nodes.length && <div className="tree-empty">No pages yet</div>}
+          </div>
+        )}
       </div>
+      {menu && (
+        <div
+          className="tree-menu context-menu"
+          ref={menuEl}
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {menuItems(menu).map(([label, fn, danger, hint], i) =>
+            label === '-' ? (
+              <div key={`sep${i}`} className="tree-menu-sep" />
+            ) : (
+              <button
+                key={label}
+                role="menuitem"
+                className={danger ? 'danger' : ''}
+                onClick={() => {
+                  setMenu(null);
+                  fn();
+                }}
+              >
+                <span>{label}</span>
+                {hint && <kbd>{hint}</kbd>}
+              </button>
+            ),
+          )}
+        </div>
+      )}
       <div className="sidebar-new">
         <button className="new-page" onClick={() => newPage(null)}>
-          {Icon.newPage} New page
+          {Icon.plus} New page
         </button>
         <button className="new-page" onClick={() => newFolder(null)}>
-          {Icon.newFolder} New folder
+          {Icon.folderPlain} New folder
         </button>
       </div>
     </aside>

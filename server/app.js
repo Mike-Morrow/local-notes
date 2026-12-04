@@ -110,6 +110,19 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   };
 
   // ---- vaults ----
+  // ---- preferences (appearance) shared by the browser and desktop versions ----
+  app.get('/api/prefs', (req, res) => res.json({ prefs: config.prefs || {} }));
+  app.put(
+    '/api/prefs',
+    h(async (req, res) => {
+      const incoming = req.body?.prefs;
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new HttpError(400, 'Expected preferences');
+      config.prefs = { ...(config.prefs || {}), ...incoming };
+      await saveConfig(config);
+      res.json({ prefs: config.prefs });
+    }),
+  );
+
   app.get('/api/vault', (req, res) => {
     res.json({ vault: vault ? { path: vault.root, name: vault.name } : null });
   });
@@ -191,9 +204,29 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.delete(
     '/api/page',
     h(async (req, res) => {
-      await V().deletePage(req.query.path);
+      const r = await V().deletePage(req.query.path);
       notify(req, { deleted: [{ path: req.query.path }], tree: true });
-      res.json({ ok: true });
+      res.json({ ok: true, ...r });
+    }),
+  );
+
+  // ---- undo a delete ----
+  app.post(
+    '/api/restore',
+    h(async (req, res) => {
+      const r = await V().restoreFromTrash(req.body.trashed, req.body.path);
+      notify(req, { paths: [r.path], tree: true });
+      res.json(r);
+    }),
+  );
+
+  // ---- pinned pages ----
+  app.put(
+    '/api/pins',
+    h(async (req, res) => {
+      const pins = await V().setPins(req.body.pins);
+      notify(req, { tree: true });
+      res.json({ pins });
     }),
   );
 
@@ -220,9 +253,9 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.delete(
     '/api/folder',
     h(async (req, res) => {
-      await V().deleteFolder(req.query.path);
+      const r = await V().deleteFolder(req.query.path);
       notify(req, { deleted: [{ path: `${req.query.path}/`, prefix: true }], tree: true });
-      res.json({ ok: true });
+      res.json({ ok: true, ...r });
     }),
   );
 

@@ -23,6 +23,8 @@ const q = (p) => encodeURIComponent(p);
 
 export const api = {
   getVault: () => req('GET', '/api/vault'),
+  getPrefs: () => req('GET', '/api/prefs'),
+  savePrefs: (prefs) => req('PUT', '/api/prefs', { prefs }),
   recentVaults: () => req('GET', '/api/vaults/recent'),
   openVault: (path, create = false) => req('POST', '/api/vault/open', { path, create }),
   listDir: (path) => req('GET', `/api/fs/list${path ? `?path=${q(path)}` : ''}`),
@@ -34,6 +36,8 @@ export const api = {
     req('PUT', '/api/page', { path, body, base, force }, { keepalive }),
   createPage: (parent, title, linkInParent = false, folder = null) => req('POST', '/api/page', { parent, title, linkInParent, folder }),
   createFolder: (parent, name) => req('POST', '/api/folder', { parent, name }),
+  setPins: (pins) => req('PUT', '/api/pins', { pins }),
+  restore: (trashed, path) => req('POST', '/api/restore', { trashed, path }),
   renameFolder: (path, name) => req('POST', '/api/folder/rename', { path, name }),
   deleteFolder: (path) => req('DELETE', `/api/folder?path=${q(path)}`),
   renamePage: (path, title) => req('POST', '/api/page/rename', { path, title }),
