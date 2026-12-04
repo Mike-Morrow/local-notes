@@ -557,6 +557,15 @@ export default function App() {
         onSearch={() => setSearchOpen(true)}
         pins={tree?.pins || []}
         onSetPins={setPins}
+        onOpenVault={async (path) => {
+          await flushSoon();
+          try {
+            await api.openVault(path);
+            reloadFresh();
+          } catch (e) {
+            showError(e.message);
+          }
+        }}
       />
       <main className="main">
         <header className="topbar">

@@ -136,6 +136,17 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     }),
   );
 
+  // Forget a vault in the recent list (the folder itself is untouched).
+  app.delete(
+    '/api/vaults/recent',
+    h(async (req, res) => {
+      const p = String(req.query.path || '');
+      config.recent = (config.recent || []).filter((r) => r !== p);
+      await saveConfig(config);
+      res.json({ ok: true });
+    }),
+  );
+
   app.post(
     '/api/vault/open',
     h(async (req, res) => {

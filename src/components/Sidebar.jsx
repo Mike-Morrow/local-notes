@@ -6,6 +6,7 @@
 // "selected": ⌫ / Delete moves it to the trash (undoable), ↑/↓ move the selection.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { folderHash, isPlainClick, openInNewTab, openInNewWindow, pageHash } from '../nav.js';
+import { api } from '../api.js';
 import { findChain } from '../paths.js';
 
 const STORAGE_KEY = 'local-notes:expanded';
@@ -125,9 +126,33 @@ export default function Sidebar({
   onSearch,
   pins = [], // pinned page paths, in order
   onSetPins, // (newOrder)
+  onOpenVault, // (path) — switch to another vault
 }) {
   const [expanded, setExpanded] = useState(loadExpanded);
   const [menu, setMenu] = useState(null); // right-click menu: { path, kind, x, y }
+  // Quick vault switcher (click the vault name).
+  const [switcher, setSwitcher] = useState(null); // null = closed, else the recent vaults
+  const switcherRef = useRef(null);
+  const openSwitcher = async () => {
+    if (switcher) return setSwitcher(null);
+    setSwitcher([]);
+    try {
+      setSwitcher((await api.recentVaults()).recent);
+    } catch {
+      setSwitcher([]);
+    }
+  };
+  useEffect(() => {
+    if (!switcher) return;
+    const onDown = (e) => !switcherRef.current?.contains(e.target) && setSwitcher(null);
+    const onKey = (e) => e.key === 'Escape' && setSwitcher(null);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [switcher]);
   // Collapsible "Pinned" / "Pages" lists — e.g. to hide your note titles while screen sharing.
   const [hidden, setHidden] = useState(() => {
     try {
@@ -437,13 +462,74 @@ export default function Sidebar({
 
   return (
     <aside className="sidebar">
-      <button className="vault-switch" onClick={onSwitchVault} title={`${vault.path}\nClick to open a different vault`}>
-        <span className="vault-badge">{(vault.name[0] || 'V').toUpperCase()}</span>
-        <span className="vault-name">{vault.name}</span>
-        <svg viewBox="0 0 16 16" width="12" height="12" className="vault-caret">
-          <path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+      <div className="vault-switcher" ref={switcherRef}>
+        <button
+          className={`vault-switch${switcher ? ' open' : ''}`}
+          onClick={openSwitcher}
+          title={`${vault.path}\nClick to switch vaults`}
+          aria-expanded={!!switcher}
+        >
+          <span className="vault-badge">{(vault.name[0] || 'V').toUpperCase()}</span>
+          <span className="vault-name">{vault.name}</span>
+          <svg viewBox="0 0 16 16" width="12" height="12" className="vault-caret">
+            <path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        {switcher && (
+          <div className="vault-menu" role="menu">
+            <div className="vault-menu-label">Vaults</div>
+            {switcher.map((v) => {
+              const current = v.path === vault.path;
+              return (
+                <div key={v.path} className={`vault-item${current ? ' current' : ''}`} role="menuitem">
+                  <button
+                    className="vault-item-main"
+                    title={v.path}
+                    onClick={() => {
+                      setSwitcher(null);
+                      if (!current) onOpenVault(v.path);
+                    }}
+                  >
+                    <span className="vault-badge small">{(v.name[0] || 'V').toUpperCase()}</span>
+                    <span className="vault-item-text">
+                      <span className="vault-item-name">{v.name}</span>
+                      <span className="vault-item-path">{v.path.replace(/^\/Users\/[^/]+/, '~')}</span>
+                    </span>
+                    {current && (
+                      <svg className="vault-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m3.5 8.5 3 3 6-7" />
+                      </svg>
+                    )}
+                  </button>
+                  {!current && (
+                    <button
+                      className="vault-forget"
+                      title="Remove from this list (the folder isn't touched)"
+                      onClick={async () => {
+                        await api.forgetVault(v.path).catch(() => {});
+                        setSwitcher((list) => (list || []).filter((x) => x.path !== v.path));
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {switcher.length === 0 && <div className="vault-menu-empty">Loading…</div>}
+            <div className="tree-menu-sep" />
+            <button
+              className="vault-menu-action"
+              onClick={() => {
+                setSwitcher(null);
+                onSwitchVault();
+              }}
+            >
+              Open or create a vault…
+            </button>
+          </div>
+        )}
+      </div>
       <button className="sidebar-search" onClick={onSearch} title="Search page names, properties and text">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <circle cx="11" cy="11" r="7" />

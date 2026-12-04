@@ -26,6 +26,7 @@ export const api = {
   getPrefs: () => req('GET', '/api/prefs'),
   savePrefs: (prefs) => req('PUT', '/api/prefs', { prefs }),
   recentVaults: () => req('GET', '/api/vaults/recent'),
+  forgetVault: (path) => req('DELETE', `/api/vaults/recent?path=${q(path)}`),
   openVault: (path, create = false) => req('POST', '/api/vault/open', { path, create }),
   listDir: (path) => req('GET', `/api/fs/list${path ? `?path=${q(path)}` : ''}`),
   tree: () => req('GET', '/api/tree'),

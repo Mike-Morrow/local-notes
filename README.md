@@ -52,8 +52,9 @@ On macOS `npm start` opens your browser automatically; elsewhere, open
 **http://localhost:4747** yourself.
 
 The first screen asks you to **choose a vault**: browse to an existing folder (an Obsidian vault
-works as-is) or create a new one. The app remembers your recent vaults — click the vault name at
-the top of the sidebar to switch. You can also open one directly:
+works as-is) or create a new one. To **switch vaults**, click the vault name at the top of the
+sidebar: pick one of your recent vaults (hover one and click × to drop it from the list), or
+*Open or create a vault…* for another folder. You can also open one directly:
 
 ```sh
 npm start -- ~/Documents/My\ Notes
@@ -205,6 +206,9 @@ version** or **Load the other version**.
   (use Ctrl instead of ⌘ on Windows/Linux).
 
 Everything saves automatically about half a second after you stop typing.
+
+To **select text**, you can start dragging from the empty space beside, above or below it — the
+selection snaps to the nearest line.
 
 ### Search
 

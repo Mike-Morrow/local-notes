@@ -7,6 +7,7 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import { createPortal } from 'react-dom';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
@@ -139,6 +140,87 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   });
   editorRef.current = editor;
 
+  // Click below the text: start a fresh empty line at the end, like Notion.
+  const focusEndRef = useRef(null);
+  focusEndRef.current = () => {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const last = ed.state.doc.lastChild;
+    if (!(last?.type.name === 'paragraph' && last.content.size === 0)) {
+      ed.chain().insertContentAt(ed.state.doc.content.size, { type: 'paragraph' }).run();
+    }
+    ed.commands.focus('end');
+    ed.view.focus(); // TipTap focuses on the next frame; focus now so no keystrokes are lost
+  };
+
+  // Select text by dragging from the empty space around it (side margins, below the text,
+  // above it), like Notion. A press there anchors at the nearest point in the text and the
+  // drag extends the selection; a plain click below the text still starts a new line.
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const scroller = wrap?.closest('.scroller');
+    if (!scroller) return;
+    const SKIP = 'textarea, input, button, a, select, .tc, .ig, .media-block, .conflict-banner, .tb-popover, .suggest-popup, .folder-view';
+    const onDown = (e) => {
+      const ed = editorRef.current;
+      if (e.button !== 0 || e.detail > 1 || !ed || ed.isDestroyed) return;
+      const dom = ed.view.dom;
+      if (dom.contains(e.target) || e.target.closest?.(SKIP)) return;
+      const inTail = !!e.target.closest?.('.page-tail');
+      e.preventDefault();
+      e.stopPropagation();
+      const docEnd = () => TextSelection.atEnd(ed.state.doc).from;
+      // Nearest text position to a point, clamped into the text column.
+      const posAt = (cx, cy) => {
+        const r = dom.getBoundingClientRect();
+        if (cy < r.top) return TextSelection.atStart(ed.state.doc).from;
+        if (cy > r.bottom) return docEnd();
+        const hit = ed.view.posAtCoords({ left: Math.min(Math.max(cx, r.left + 2), r.right - 2), top: cy });
+        return hit ? hit.pos : docEnd();
+      };
+      const select = (anchor, head) => {
+        const { doc } = ed.state;
+        const sel = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+        ed.view.dispatch(ed.state.tr.setSelection(sel));
+      };
+      const anchor = posAt(e.clientX, e.clientY);
+      let moved = false;
+      let lastY = e.clientY;
+      let lastX = e.clientX;
+      let scrollTimer = null;
+      ed.view.focus();
+      if (!inTail) select(anchor, anchor);
+      const extend = () => select(anchor, posAt(lastX, lastY));
+      const autoscroll = () => {
+        const r = scroller.getBoundingClientRect();
+        const step = lastY > r.bottom - 30 ? 14 : lastY < r.top + 30 ? -14 : 0;
+        if (step) {
+          scroller.scrollTop += step;
+          extend();
+        }
+        scrollTimer = step ? requestAnimationFrame(autoscroll) : null;
+      };
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3) return;
+        moved = true;
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        extend();
+        if (!scrollTimer) autoscroll();
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        if (scrollTimer) cancelAnimationFrame(scrollTimer);
+        if (!moved && inTail) focusEndRef.current?.(); // click below the text: new line at the end
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    };
+    scroller.addEventListener('mousedown', onDown);
+    return () => scroller.removeEventListener('mousedown', onDown);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Save whatever is pending when leaving the page or closing the tab.
   useEffect(() => {
     const onUnload = () => flush({ keepalive: true });
@@ -162,16 +244,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     },
     focus: (where = 'start') => editorRef.current?.commands.focus(where),
     // Clicking below the content starts a fresh empty block, like Notion.
-    focusEnd: () => {
-      const ed = editorRef.current;
-      if (!ed) return;
-      const last = ed.state.doc.lastChild;
-      if (!(last?.type.name === 'paragraph' && last.content.size === 0)) {
-        ed.chain().insertContentAt(ed.state.doc.content.size, { type: 'paragraph' }).run();
-      }
-      ed.commands.focus('end');
-      ed.view.focus(); // TipTap focuses on the next frame; focus now so no keystrokes are lost
-    },
+    focusEnd: () => focusEndRef.current?.(),
     // After a page is renamed, point links to it (and its sub-pages) at the new path.
     // Spelling fix from the right-click menu: replace the misspelled word at (or next to) the
     // cursor. Goes through the editor, so it saves and can be undone like any edit.

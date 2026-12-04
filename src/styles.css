@@ -736,3 +736,27 @@ a.crumb.folder:hover { background: var(--hover); }
   width: auto; height: auto; font-size: 12px; font-weight: 500; color: var(--faint); opacity: 1 !important; background: none;
 }
 .sidebar-label .section-toggle:hover { background: none; color: var(--text); }
+
+/* ---------- quick vault switcher ---------- */
+.vault-switcher { position: relative; }
+.vault-switch { width: calc(100% - 16px); }
+.vault-switch.open { background: var(--hover); }
+.vault-menu {
+  position: absolute; left: 8px; right: 8px; top: calc(100% + 2px); z-index: 80; background: var(--popover);
+  box-shadow: var(--shadow); border-radius: 10px; padding: 4px; display: flex; flex-direction: column;
+}
+.vault-menu-label { font-size: 11px; color: var(--faint); padding: 6px 8px 4px; font-weight: 500; }
+.vault-item { display: flex; align-items: center; border-radius: 6px; }
+.vault-item:hover { background: var(--hover); }
+.vault-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px 8px; text-align: left; }
+.vault-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vault-item-name { font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-item.current .vault-item-name { font-weight: 600; }
+.vault-item-path { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-check { color: var(--accent); flex: 0 0 auto; }
+.vault-forget { width: 24px; height: 24px; margin-right: 4px; border-radius: 5px; color: var(--faint); font-size: 16px; line-height: 1; opacity: 0; flex: 0 0 auto; }
+.vault-item:hover .vault-forget { opacity: 1; }
+.vault-forget:hover { background: var(--active); color: var(--text); }
+.vault-menu-empty { padding: 6px 8px; font-size: 13px; color: var(--faint); }
+.vault-menu-action { text-align: left; padding: 7px 8px; border-radius: 6px; font-size: 13px; color: var(--muted); }
+.vault-menu-action:hover { background: var(--hover); color: var(--text); }
