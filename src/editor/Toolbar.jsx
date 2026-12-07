@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { bridge } from '../bridge.js';
 import { dirname } from '../paths.js';
 import { insertFiles, pickFiles } from './images.js';
+import { docToMarkdown, makeCtx } from '../markdown.js';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl+';
@@ -26,11 +27,15 @@ const I = {
   ordered: svg(<><path d="M10 6h11M10 12h11M10 18h11" /><path d="M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" /></>),
   check: svg(<><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /><path d="M13 6h8M13 12h8M13 18h8" /></>),
   codeBlock: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="m10 9-3 3 3 3" /><path d="m14 15 3-3-3-3" /></>),
+  toggle: svg(<><path d="m4 6 3 3 3-3" /><path d="M13 7.5h8" /><path d="M7 14h14M7 19h10" opacity=".55" /></>),
   divider: svg(<><path d="M3 12h18" /><path d="M8 6h8M8 18h8" opacity=".4" /></>),
   image: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" /></>),
   table: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18" /></>),
   pageLink: svg(<><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M4 11V4a2 2 0 0 1 2-2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h7" /><path d="m10 18 3-3-3-3" /></>),
   media: svg(<><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></>),
+  copyMd: svg(<><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M4 16V5a2 2 0 0 1 2-2h11" /><path d="M11 18v-6l2 2.5 2-2.5v6" /></>),
+  copyPath: svg(<><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-8l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1z" /><path d="m10 16 4-6" /></>),
+  done: svg(<path d="M20 6 9 17l-5-5" />),
   chevron: (
     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="m4 6 4 4 4-4" />
@@ -69,6 +74,46 @@ function Btn({ icon, label, shortcut, active, disabled, onClick, className = '' 
       {icon}
     </button>
   );
+}
+
+// Copies text and shows a checkmark for a moment so you know it worked.
+function CopyBtn({ icon, label, getText, onError }) {
+  const [done, setDone] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <Btn
+      icon={done ? I.done : icon}
+      label={done ? 'Copied' : label}
+      className={done ? 'tb-copied' : ''}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(getText());
+          setDone(true);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => setDone(false), 1400);
+        } catch (e) {
+          onError?.(`Couldn't copy: ${e.message}`);
+        }
+      }}
+    />
+  );
+}
+
+// The page as plain markdown, title first: no hidden front matter, no app-only comments (crop, column widths).
+function pageMarkdown(editor) {
+  const md = docToMarkdown(editor.getJSON(), makeCtx(bridge.currentPath || '', bridge.pages, bridge.files));
+  const body = md.replace(/<!--\s*ln:[^>]*-->/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  // Lead with the page title (the big header above the text), unless the text already starts with it.
+  const title = bridge.pages.find((p) => p.path === bridge.currentPath)?.title;
+  if (!title || body.startsWith(`# ${title}\n`) || body === `# ${title}`) return body + '\n';
+  return body ? `# ${title}\n\n${body}\n` : `# ${title}\n`;
+}
+
+function pageFilePath() {
+  const rel = bridge.currentPath || '';
+  const root = (bridge.vaultPath || '').replace(/\/+$/, '');
+  return root ? `${root}/${rel}` : rel;
 }
 
 const Sep = () => <span className="tb-sep" />;
@@ -372,6 +417,9 @@ export default function Toolbar({ editor, onError }) {
   const c = () => editor.chain().focus();
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
+      <CopyBtn icon={I.copyMd} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />
+      <CopyBtn icon={I.copyPath} label="Copy file path" getText={pageFilePath} onError={onError} />
+      <Sep />
       <Btn icon={I.undo} label="Undo" shortcut={`${MOD}Z`} disabled={!editor.can().undo()} onClick={() => c().undo().run()} />
       <Btn icon={I.redo} label="Redo" shortcut={`${MOD}${SHIFT}Z`} disabled={!editor.can().redo()} onClick={() => c().redo().run()} />
       <Sep />
@@ -390,6 +438,7 @@ export default function Toolbar({ editor, onError }) {
       <Btn icon={I.check} label="Checklist" shortcut={`${MOD}${SHIFT}9`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()} />
       <Sep />
       <Btn icon={I.codeBlock} label="Code block" shortcut={`${MOD}${ALT}C`} active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()} />
+      <Btn icon={I.toggle} label="Toggle (collapsible section)" shortcut={`${MOD}${ALT}T`} active={editor.isActive('toggle')} onClick={() => c().setToggle().run()} />
       <Btn icon={I.divider} label="Divider" onClick={() => c().setHorizontalRule().run()} />
       <Btn
         icon={I.media}

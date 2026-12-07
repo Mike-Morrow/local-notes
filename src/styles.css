@@ -107,7 +107,7 @@ input, textarea { font: inherit; color: inherit; }
 
 /* ---------- sidebar ---------- */
 .sidebar {
-  width: 248px; flex: 0 0 248px; background: var(--sidebar); color: var(--sidebar-text);
+  width: var(--sidebar-w, 248px); flex: 0 0 var(--sidebar-w, 248px); background: var(--sidebar); color: var(--sidebar-text);
   display: flex; flex-direction: column; font-size: 14px; border-right: 1px solid var(--border); user-select: none;
 }
 @media (max-width: 640px) { .sidebar { display: none; } }
@@ -183,10 +183,24 @@ input, textarea { font: inherit; color: inherit; }
   border-radius: 4px; padding: 0.2em 0.4em;
 }
 .ln-editor pre {
-  background: var(--block-bg); border-radius: 4px; padding: 28px 24px; margin: 6px 0; overflow-x: auto;
-  font-family: var(--mono); font-size: 14px; line-height: 1.6; tab-size: 2;
+  background: var(--block-bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; margin: 6px 0;
+  overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.5; tab-size: 2;
 }
 .ln-editor pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+/* Toggle (collapsible section) */
+.ln-editor .toggle { display: flex; align-items: flex-start; gap: 2px; margin: 2px 0; }
+.ln-editor .toggle-chevron {
+  flex: 0 0 auto; width: 22px; height: 22px; margin-top: 3px; padding: 0; border: 0; border-radius: 4px;
+  background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center;
+}
+.ln-editor .toggle-chevron:hover { background: var(--hover); color: var(--text); }
+.ln-editor .toggle-chevron svg { transition: transform 0.12s ease; }
+.ln-editor .toggle.open > .toggle-chevron svg { transform: rotate(90deg); }
+.ln-editor .toggle-content { flex: 1; min-width: 0; }
+.ln-editor .toggle-summary { padding: 3px 2px; min-height: 1.5em; font-weight: 500; }
+.ln-editor .toggle-body { padding-left: 2px; }
+.ln-editor .toggle-body > * { margin: 2px 0; }
+.ln-editor .toggle:not(.open) > .toggle-content > .toggle-body { display: none; }
 .ln-editor blockquote { border-left: 3px solid currentColor; padding: 0 0 0 14px; margin: 6px 0; }
 .ln-editor hr { border: 0; border-top: 1px solid var(--border-strong); margin: 14px 0; }
 .ln-editor hr.ProseMirror-selectednode { border-top-color: var(--accent); }
@@ -200,6 +214,7 @@ input, textarea { font: inherit; color: inherit; }
 .ln-editor ul[data-type='taskList'] > li > div { flex: 1; min-width: 0; }
 .ln-editor ul[data-type='taskList'] > li[data-checked='true'] > div > p { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--ghost); }
 .ln-editor p.is-empty::before,
+.ln-editor .toggle-summary.is-empty::before,
 .ln-editor h1.is-empty::before,
 .ln-editor h2.is-empty::before,
 .ln-editor h3.is-empty::before {
@@ -633,8 +648,17 @@ a.crumb.folder:hover { background: var(--hover); }
 .file-chip-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- collapsible sidebar (focused writing) ---------- */
+/* Drag handle on the sidebar's right edge (zero-width in the layout, 8px wide to grab). */
+.sidebar-resizer { position: relative; flex: 0 0 0; width: 0; z-index: 5; }
+.sidebar-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize;
+}
+body.resizing-sidebar { cursor: col-resize; user-select: none; }
+body.resizing-sidebar .sidebar { transition: none; }
+body.resizing-sidebar iframe, body.resizing-sidebar .terminal-host { pointer-events: none; }
+@media (max-width: 640px) { .sidebar-resizer { display: none; } }
 .sidebar { transition: margin-left 0.2s ease, opacity 0.2s ease; }
-.app.sidebar-collapsed .sidebar { margin-left: -248px; opacity: 0; pointer-events: none; }
+.app.sidebar-collapsed .sidebar { margin-left: calc(-1 * var(--sidebar-w, 248px)); opacity: 0; pointer-events: none; }
 .sidebar-toggle {
   width: 30px; height: 30px; margin-left: -6px; border-radius: 6px; display: grid; place-items: center;
   color: var(--muted); flex: 0 0 auto;
@@ -760,3 +784,63 @@ a.crumb.folder:hover { background: var(--hover); }
 .vault-menu-empty { padding: 6px 8px; font-size: 13px; color: var(--faint); }
 .vault-menu-action { text-align: left; padding: 7px 8px; border-radius: 6px; font-size: 13px; color: var(--muted); }
 .vault-menu-action:hover { background: var(--hover); color: var(--text); }
+.tb-btn.tb-copied, .tb-btn.tb-copied:hover { color: var(--accent); }
+
+/* ---------- embedded terminal (desktop app) ---------- */
+.topbar-icon {
+  width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center;
+  color: var(--muted); flex: 0 0 auto;
+}
+.topbar-icon:hover { background: var(--hover); color: var(--text); }
+.topbar-icon.active { background: var(--active); color: var(--text); }
+.terminal-panel {
+  flex: 0 0 auto; position: relative; display: flex; flex-direction: column; min-height: 120px;
+  /* A separate surface from the page: a shade off the background (darker in light themes, lighter
+     in dark ones), a firm top edge and a soft shadow cast up onto the page. */
+  background: color-mix(in srgb, var(--text) 4.5%, var(--bg));
+  border-top: 1px solid var(--border-strong);
+  box-shadow: 0 -8px 24px -12px rgba(0, 0, 0, 0.18);
+}
+.terminal-resizer { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: ns-resize; z-index: 2; }
+body.resizing-terminal { cursor: ns-resize; user-select: none; }
+body.resizing-terminal .terminal-host { pointer-events: none; }
+.terminal-head {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 14px; flex: 0 0 auto;
+  font-size: 12.5px; color: var(--muted);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+.terminal-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); }
+.terminal-context {
+  padding: 1px 8px; border-radius: 10px; background: var(--hover); max-width: 40ch;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.terminal-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 5px;
+  color: var(--muted); font-size: 12.5px;
+}
+.terminal-btn.icon { width: 26px; padding: 0; justify-content: center; }
+.terminal-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.terminal-btn:disabled { opacity: 0.45; cursor: default; }
+.terminal-host { flex: 1; min-height: 0; padding: 6px 14px 6px 14px; overflow: hidden; }
+.terminal-mount { width: 100%; height: 100%; }
+.terminal-host .xterm { height: 100%; }
+.terminal-host .xterm-viewport { background: transparent !important; }
+
+/* ---------- note mode (desktop): a small window shows just the page, like a sticky note ---------- */
+.app.note-mode .sidebar,
+.app.note-mode .sidebar-resizer,
+.app.note-mode .topbar,
+.app.note-mode .toolbar-slot,
+.app.note-mode .terminal-panel { display: none !important; }
+.app.note-mode .main { position: relative; }
+.app.note-mode .page { padding: 18px 20px 0; max-width: none; }
+.app.note-mode .page-title { font-size: 22px; margin-bottom: 6px; padding-right: 30px; }
+.app.note-mode .ln-editor { font-size: 15px; }
+.app.note-mode .page-tail { height: 40px; min-height: 40px; }
+.note-pin {
+  position: absolute; top: 8px; right: 10px; z-index: 20; width: 28px; height: 28px; border-radius: 6px;
+  display: grid; place-items: center; color: var(--faint); opacity: 0.55; transition: opacity 0.12s, background 0.12s;
+}
+.note-pin:hover { opacity: 1; background: var(--hover); color: var(--text); }
+.note-pin.on { opacity: 1; color: var(--accent); }

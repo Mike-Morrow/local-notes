@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { bridge } from './bridge.js';
 import Search from './components/Search.jsx';
@@ -17,6 +17,13 @@ const reloadFresh = () => {
   window.location.reload();
 };
 import Appearance from './components/Appearance.jsx';
+// Desktop app only, so the browser version never downloads it.
+const terminalAvailable = typeof window !== 'undefined' && !!window.localNotesNative?.terminal;
+// Desktop app: shrink the window below this (inner size) and it becomes a sticky note showing only the page.
+const NOTE_W = 600;
+const NOTE_H = 372; // ≈ a 400px-tall window minus the title bar
+const isNoteSize = () => !!window.localNotesNative?.setOnTop && (window.innerWidth < NOTE_W || window.innerHeight < NOTE_H);
+const TerminalPanel = lazy(() => import('./components/TerminalPanel.jsx'));
 import { applyAppearance, getAppearance, nextMode, subscribe as onAppearance } from './theme.js';
 
 let pageKey = 0;
@@ -29,6 +36,11 @@ function findNode(nodes, path) {
   }
   return null;
 }
+
+const SIDEBAR_W_KEY = 'local-notes:sidebar-width';
+const SIDEBAR_DEFAULT = 248;
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 520;
 
 export default function App() {
   const [vault, setVault] = useState(undefined); // undefined = loading, null = none mounted
@@ -43,6 +55,29 @@ export default function App() {
   const [conflict, setConflict] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   // Sidebar can be hidden for focused writing (⌘\); remembered per device.
+  // Embedded terminal (desktop app). Each toggle-on sends the current page as its context.
+  const [termOpen, setTermOpen] = useState(false);
+  const [termRequest, setTermRequest] = useState(null);
+  const termOpenRef = useRef(false);
+  termOpenRef.current = termOpen;
+  const toggleTerminal = () => {
+    if (!terminalAvailable) return;
+    if (termOpenRef.current) {
+      setTermOpen(false);
+      editorRef.current?.focus?.();
+      return;
+    }
+    const r = routeRef.current;
+    const p = pageRef.current;
+    const ctx = p
+      ? { key: `page:${p.path}`, target: p.path, kind: 'page', title: p.title }
+      : isFolderRoute(r)
+        ? { key: `folder:${folderOfRoute(r)}`, target: folderOfRoute(r), kind: 'folder', title: titleOf(folderOfRoute(r)) }
+        : { key: 'none', target: '', kind: 'none', title: 'Vault' };
+    setTermOpen(true);
+    setTermRequest({ n: Date.now(), ctx });
+  };
+
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
       return localStorage.getItem('local-notes:sidebar') !== 'closed';
@@ -59,6 +94,61 @@ export default function App() {
       return next;
     });
   }, []);
+  // Sidebar width: drag its right edge. Hiding the sidebar (or double-clicking the edge) puts it back to the default.
+  const [sidebarW, setSidebarW] = useState(() => {
+    const w = Number(localStorage.getItem(SIDEBAR_W_KEY));
+    return w >= SIDEBAR_MIN && w <= SIDEBAR_MAX ? w : SIDEBAR_DEFAULT;
+  });
+  const saveSidebarW = (w) => {
+    try {
+      if (w === SIDEBAR_DEFAULT) localStorage.removeItem(SIDEBAR_W_KEY);
+      else localStorage.setItem(SIDEBAR_W_KEY, String(w));
+    } catch {}
+  };
+  const resetSidebarW = useCallback(() => {
+    setSidebarW(SIDEBAR_DEFAULT);
+    saveSidebarW(SIDEBAR_DEFAULT);
+  }, []);
+  useEffect(() => {
+    if (!sidebarOpen) resetSidebarW();
+  }, [sidebarOpen, resetSidebarW]);
+  const onSidebarResizeStart = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarW;
+    let w = startW;
+    const move = (ev) => {
+      w = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startW + ev.clientX - startX)));
+      setSidebarW(w);
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      document.body.classList.remove('resizing-sidebar');
+      saveSidebarW(w);
+    };
+    document.body.classList.add('resizing-sidebar');
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+  // Note mode (desktop): a small window shows just the page. The pin keeps it above other apps;
+  // growing the window back to normal size leaves note mode and unpins it.
+  const [noteMode, setNoteMode] = useState(isNoteSize);
+  const [onTop, setOnTop] = useState(false);
+  useEffect(() => {
+    const check = () => setNoteMode(isNoteSize());
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+  const toggleOnTop = async () => {
+    try {
+      setOnTop(await window.localNotesNative.setOnTop(!onTop));
+    } catch {}
+  };
+  useEffect(() => {
+    if (!noteMode && onTop) window.localNotesNative.setOnTop(false).then(setOnTop, () => {});
+  }, [noteMode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [appearance, setAppearance] = useState(getAppearance);
   const changeAppearance = (next) => setAppearance(applyAppearance(next));
   useEffect(() => onAppearance(setAppearance), []); // e.g. the saved look arriving at startup
@@ -92,6 +182,7 @@ export default function App() {
       .getVault()
       .then(({ vault: v }) => {
         setVault(v);
+        bridge.vaultPath = v?.path || null;
         if (v) return loadTree();
       })
       .catch((e) => {
@@ -519,6 +610,7 @@ export default function App() {
       else document.execCommand('undo');
     } else if (action === 'redo') document.execCommand('redo');
     else if (action === 'toggle-theme') cycleTheme();
+    else if (action === 'toggle-terminal') toggleTerminal();
   };
   useEffect(() => window.localNotesNative?.onMenu((a) => menuRef.current(a)), []);
   // Lets the desktop app save open pages before it quits.
@@ -541,7 +633,7 @@ export default function App() {
   const chain = crumbPath ? findChain(tree?.pages || [], crumbPath) : [];
 
   return (
-    <div className={`app${sidebarOpen ? '' : ' sidebar-collapsed'}`}>
+    <div className={`app${sidebarOpen ? '' : ' sidebar-collapsed'}${noteMode ? ' note-mode' : ''}`} style={{ '--sidebar-w': `${sidebarW}px` }}>
       <Sidebar
         vault={vault}
         nodes={tree?.pages || []}
@@ -567,7 +659,32 @@ export default function App() {
           }
         }}
       />
+      {sidebarOpen && (
+        <div
+          className="sidebar-resizer"
+          onMouseDown={onSidebarResizeStart}
+          onDoubleClick={resetSidebarW}
+          title="Drag to resize · double-click to reset"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+        />
+      )}
       <main className="main">
+        {noteMode && (
+          <button
+            className={`note-pin${onTop ? ' on' : ''}`}
+            onClick={toggleOnTop}
+            title={onTop ? 'Stop keeping on top' : 'Keep on top of other windows'}
+            aria-label="Keep on top"
+            aria-pressed={onTop}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill={onTop ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
+        )}
         <header className="topbar">
           <button
             className="sidebar-toggle"
@@ -593,6 +710,21 @@ export default function App() {
                   ? 'Not saved — changed elsewhere'
                   : ''}
           </span>
+          {terminalAvailable && (
+            <button
+              className={`topbar-icon${termOpen ? ' active' : ''}`}
+              onClick={toggleTerminal}
+              title={termOpen ? 'Hide terminal (⌃`)' : 'Open a terminal in this vault, for this page (⌃`)'}
+              aria-label={termOpen ? 'Hide terminal' : 'Open terminal'}
+              aria-pressed={termOpen}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2.5" y="4" width="19" height="16" rx="2" />
+                <path d="m7 10 3 2.5L7 15" />
+                <path d="M12.5 15H17" />
+              </svg>
+            </button>
+          )}
           <Appearance value={appearance} onChange={changeAppearance} />
         </header>
         <div className="toolbar-slot" ref={setToolbarSlot} />
@@ -682,6 +814,11 @@ export default function App() {
             )
           )}
         </div>
+        {terminalAvailable && (
+          <Suspense fallback={null}>
+            {termRequest && <TerminalPanel open={termOpen} request={termRequest} onClose={toggleTerminal} onError={showError} />}
+          </Suspense>
+        )}
       </main>
       {searchOpen && <Search onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={reloadFresh} />}

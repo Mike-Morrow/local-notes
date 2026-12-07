@@ -12,6 +12,7 @@ Your notes are plain Markdown files in a folder you choose — an
 - 🖼️ **Images done right** — paste or drop, place side by side, resize and crop in place (non-destructive)
 - 🎬 **Media and files** — video and audio play inline; PDFs and other files attach as clickable chips
 - 📊 **Tables** — add, delete and drag rows/columns; resize columns
+- 💻 **Built-in terminal** (desktop app) — a shell in your vault that knows which page you opened it from; one click starts Claude Code with that context
 - 🔄 **Works alongside Obsidian** — edits made in either app show up in the other
 - 🔒 **Private by design** — no accounts, no cloud, no telemetry; the server only listens on `localhost`
 
@@ -151,6 +152,8 @@ open.
 | Rename a page | Edit the big title at the top of the page (the title *is* the file name) |
 | Add a sub-page | Right-click → Add sub-page, or toolbar **Link to page** → *New sub-page* |
 | Delete | Click a page or folder in the sidebar to select it, then press **⌫** (or right-click → Delete). It moves to the vault's `.trash`; **Undo** in the notice, or **⌘Z**, puts it back |
+| Copy a page's markdown | First toolbar button: copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
+| Copy a page's file path | Second toolbar button: copies the full path of the `.md` file on disk |
 | Move the selection | **↑ / ↓** while a sidebar row is selected |
 | Pin a page to the top | Right-click → Pin to top. Drag pinned pages to reorder them; hover one to unpin |
 
@@ -196,13 +199,24 @@ version** or **Load the other version**.
 
 - **Toolbar** (under the top bar): undo/redo, text style (normal, heading 1–3), bold, italic,
   strikethrough, inline code, web link, **link to page**, quote, bulleted/numbered/check lists,
-  code block, divider, **upload media** and table. Hover any button to see its shortcut.
+  code block, **toggle**, divider, **upload media** and table. Hover any button to see its shortcut.
+- **Note mode** (desktop app): shrink the window below about 600×400 and it turns into a sticky
+  note showing just the page (title and text, still fully editable). The pin in its corner keeps it
+  on top of other windows. Make the window bigger again to get the full layout back (this also
+  unpins it). New windows still open at your last normal size.
+- **Sidebar width:** drag the sidebar's right edge to resize it. Hiding and showing the sidebar
+  (⌘\\) puts it back to the default width (so does double-clicking the edge).
+- **Toggles** (collapsible sections): click the chevron to show or hide what's inside. Select some
+  lines and press the toggle button (⌘⌥T) to tuck them inside one; with just a cursor, the current
+  line becomes the toggle's title. In the title, ↩ moves into the content; ↩ on an empty last line
+  steps back out; ⌫ at the start of the title turns it back into plain lines. On disk a toggle is an
+  Obsidian foldable callout (`> [!toggle]- Title`, `+` when open), so it folds there too.
 - **Markdown shortcuts** at the start of a line: `# ` `## ` `### ` headings, `- ` bullets,
   `1. ` numbers, `[] ` to-do, `> ` quote, ```` ``` ```` code block, `---` divider. Inline:
   `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``.
 - **Keyboard:** ⌘B bold · ⌘I italic · ⌘⇧S strikethrough · ⌘E inline code · ⌘K link ·
   ⌘⌥1/2/3 headings · ⌘⌥0 normal text · ⌘⇧8 bullets · ⌘⇧7 numbers · ⌘⇧9 checklist ·
-  ⌘⇧B quote · ⌘⌥C code block · ⌘Z / ⌘⇧Z undo/redo · ⌘S save now
+  ⌘⇧B quote · ⌘⌥C code block · ⌘⌥T toggle · ⌘Z / ⌘⇧Z undo/redo · ⌘S save now
   (use Ctrl instead of ⌘ on Windows/Linux).
 
 Everything saves automatically about half a second after you stop typing.
@@ -280,6 +294,38 @@ Insert with the toolbar. **Tab** moves between cells. Hover a table for controls
 
 Tables are saved as standard Markdown pipe tables, so the first row is always the header, and
 cells hold text (line breaks inside a cell are stored as `<br>`).
+
+### Terminal and Claude Code (desktop app)
+
+The desktop app has a terminal built in, for working on your vault from the command line — for
+example with [Claude Code](https://claude.com/claude-code).
+
+- **Open / hide:** the terminal button at the top right, **View → Toggle Terminal**, or **⌃`**.
+  Drag the panel's top edge to resize it; hiding and showing it (or double-clicking the edge) puts it
+  back to the default height.
+- It runs your normal shell (zsh, with your usual PATH and settings), **starting in the vault folder**.
+- **It carries the page you opened it from**, shown as a chip in the panel header and available as:
+
+  | Variable | Example |
+  | --- | --- |
+  | `$LOCAL_NOTES_FILE` | `/Users/you/Notes/Projects/Plan.md` |
+  | `$LOCAL_NOTES_PAGE` | `Projects/Plan.md` (relative to the vault) |
+  | `$LOCAL_NOTES_VAULT` | `/Users/you/Notes` |
+
+- **Claude Code** button: runs `claude` in the terminal and tells it which page you're on (and how
+  the vault is laid out), so "tidy up this page" means that page. Requires Claude Code to be
+  installed. Its edits appear in the app as they happen.
+- **Shortcuts** work like macOS Terminal: **⌘K** clear, **⌘C / ⌘V** copy / paste, **⌘A** select all,
+  **⌘← / ⌘→** start / end of line, **⌥← / ⌥→** move by word, **⌘⌫** / **⌥⌫** delete to line start / delete word,
+  **⌘↑ / ⌘↓** scroll to top / bottom, and **⇧↩** for a new line without running (handy in Claude Code).
+  **⌃C** interrupts as usual.
+- The page context is fixed for the session. Moving to other pages while the terminal is open
+  doesn't change it, and hiding and showing it again on the same page keeps the session (and
+  anything running in it). **Opening the terminal from a different page starts a fresh session for
+  that page** — the previous session is closed.
+- The shell closes when you close the window or quit the app.
+- Its colors follow your theme, on a slightly shaded panel so it stands apart from the page.
+- Not available in the browser version — a web page that can run commands would be a security risk.
 
 ---
 
@@ -413,12 +459,13 @@ server/
   vault.js        everything that touches the disk: tree, pages, folders, links, images, trash
 electron/
   main.js         desktop app: windows, native tabs, menu bar, starts the server
-  preload.cjs     the small bridge the web app uses for menu commands and the folder picker
+  preload.cjs     the small bridge the web app uses for menu commands, the folder picker and the terminal
+  terminal.js     embedded terminal (node-pty), one shell per window
 src/
   App.jsx         app shell: routing, sidebar, title, breadcrumbs, page operations
   markdown.js     Markdown ⇄ editor conversion (the on-disk format lives here)
   editor/         Tiptap editor, toolbar, @ menu, image/media blocks, table controls
-  components/     sidebar, search, vault picker
+  components/     sidebar, search, vault picker, appearance, terminal panel
 scripts/
   make-launcher.sh   builds the macOS Dock launcher for the browser version
   make-icon.sh       renders the app icon (build/icon.icns)
@@ -435,6 +482,8 @@ scripts/
 - File access is limited to the vault you open (paths outside it are refused). The vault picker can
   browse your folders so you can choose one — keep that in mind if you ever expose the port
   beyond your own computer (don't).
+- The desktop app's terminal runs in the app itself and talks to the window directly; it is never
+  reachable over the network, and the browser version has no terminal at all.
 
 ---
 

@@ -6,6 +6,7 @@
 //   ![](a.png) ![](b.png)                   -> several images in one paragraph = side-by-side row
 //   ![](a.png)<!--ln:crop=x,y,w,h-->        -> non-destructive crop (fractions of the original)
 //   - [ ] / - [x]                            -> to-dos
+//   > [!toggle]- Title / > content           -> toggle block (an Obsidian foldable callout; + = open)
 
 import MarkdownIt from 'markdown-it';
 import { mediaKind } from './editor/media.js';
@@ -78,6 +79,46 @@ function mapOutsideCode(text, fn) {
   return out.join('\n');
 }
 
+// Foldable callouts (> [!kind]- Title, then "> " content lines) become toggle blocks. They're turned
+// into HTML before markdown-it runs, with the content left as Markdown so it is parsed normally.
+const TOGGLE_HEAD = /^ {0,3}> ?\[!([\w-]+)\]([+-])[ \t]*(.*)$/;
+function foldToggles(text, ctx) {
+  const lines = text.split('\n');
+  const out = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (f) {
+      fence = f[1];
+      out.push(line);
+      continue;
+    }
+    const m = line.match(TOGGLE_HEAD);
+    if (!m) {
+      out.push(line);
+      continue;
+    }
+    const body = [];
+    while (i + 1 < lines.length && /^ {0,3}>/.test(lines[i + 1])) body.push(lines[++i].replace(/^ {0,3}> ?/, ''));
+    const title = md.renderInline(mapOutsideCode(m[3], (s) => preprocess(s, ctx))).replace(/\[/g, '&#91;');
+    out.push(
+      `<div data-toggle data-kind="${esc(m[1].toLowerCase())}" data-open="${m[2] === '+' ? 1 : 0}"><div data-toggle-summary>${title}</div><div data-toggle-body>`,
+      '',
+      foldToggles(body.join('\n'), ctx),
+      '',
+      '</div></div>',
+      '',
+    );
+  }
+  return out.join('\n');
+}
+
 // A [[link]] / ![[embed]] target that names a non-Markdown file (attachment).
 const isFileTarget = (t) => /\.[a-z0-9]{1,5}$/i.test(t.trim()) && !/\.md$/i.test(t.trim());
 const resolveAttachment = (target, ctx) => {
@@ -147,7 +188,7 @@ function imgData(img) {
 }
 
 export function markdownToHtml(body, ctx) {
-  const html = md.render(mapOutsideCode(body || '', (s) => preprocess(s, ctx)));
+  const html = md.render(mapOutsideCode(foldToggles(body || '', ctx), (s) => preprocess(s, ctx)));
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
 
   doc.querySelectorAll('img[data-ln-src]').forEach((img) => {
@@ -164,6 +205,17 @@ export function markdownToHtml(body, ctx) {
       div.setAttribute('data-images', JSON.stringify(kids.map(imgData)));
       p.replaceWith(div);
     }
+  });
+
+  // markdown-it leaves a newline at the end of code; dropping it (and any blank lines that built up
+  // there from earlier saves) keeps code blocks from growing a line on every load.
+  doc.querySelectorAll('pre > code').forEach((c) => {
+    c.textContent = c.textContent.replace(/\n+$/, '');
+  });
+
+  // A toggle always has at least one (possibly empty) line of content.
+  doc.querySelectorAll('div[data-toggle-body]').forEach((b) => {
+    if (!b.children.length) b.innerHTML = '<p></p>';
   });
 
   // To-do lists
@@ -363,6 +415,13 @@ function serializeBlock(node, ctx, prev) {
       const text = (node.content || []).map((c) => c.text).join('');
       const fence = text.includes('```') ? '~~~~' : '```';
       return `${fence}${node.attrs.language || ''}\n${text}\n${fence}`;
+    }
+    case 'toggle': {
+      const [summary, body] = node.content || [];
+      const title = serializeInline(summary?.content, ctx).replace(/\s*\n\s*/g, ' ');
+      const head = `[!${node.attrs.kind || 'toggle'}]${node.attrs.open ? '+' : '-'}${title ? ` ${title}` : ''}`;
+      const inner = serializeBlocks(body?.content, ctx);
+      return prefixLines(inner ? `${head}\n${inner}` : head, '> ');
     }
     case 'horizontalRule':
       return '---';

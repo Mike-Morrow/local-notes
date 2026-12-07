@@ -4,6 +4,7 @@ export const bridge = {
   pages: [], // [{ path, title }]
   files: [], // vault-relative image paths
   currentPath: null,
+  vaultPath: null, // absolute folder of the open vault
   createSubpage: null, // async ({ title }) => path
   navigate: null, // (path, opts) => void
   flush: null, // async () => void

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/app.js';
+import { killAllTerminals, setupTerminal, terminalCount } from './terminal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isMac = process.platform === 'darwin';
@@ -41,10 +42,15 @@ function loadState() {
 }
 function saveState(win) {
   if (win.isDestroyed() || win.isFullScreen()) return;
+  // A window shrunk to note size isn't remembered, so new windows still open at a normal size.
+  const b = win.getNormalBounds();
+  if (b.width < NOTE_W || b.height < NOTE_H) return;
   try {
     fs.writeFileSync(stateFile(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() }));
   } catch {}
 }
+const NOTE_W = 600; // window sizes below these are note mode (see src/App.jsx)
+const NOTE_H = 400;
 const onScreen = (b) =>
   screen.getAllDisplays().some(({ workArea: a }) => b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 10 && b.y < a.y + a.height - 80);
 
@@ -70,8 +76,9 @@ function createWindow({ hash = '', tabOf = null, background = false, cascade = f
   const opts = {
     width: state.width || 1280,
     height: state.height || 860,
-    minWidth: 640,
-    minHeight: 420,
+    // Small enough for note mode: below about 600×400 the app shows just the page, like a sticky note.
+    minWidth: 260,
+    minHeight: 180,
     title: 'Local Notes',
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191919' : '#ffffff',
@@ -260,6 +267,7 @@ function buildMenu() {
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+\\', click: () => send('toggle-sidebar') },
         { label: 'Hide / Show Page List', accelerator: 'Alt+CmdOrCtrl+\\', click: () => send('toggle-lists') },
         { label: 'Toggle Dark Mode', accelerator: 'Shift+CmdOrCtrl+D', click: () => send('toggle-theme') },
+        { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: () => send('toggle-terminal') },
         { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
@@ -281,6 +289,14 @@ function buildMenu() {
 }
 
 // The app's light/dark/system setting also drives the native window frame.
+// Note mode's pin: keep this window above other apps' windows. Returns the current setting.
+ipcMain.handle('win:on-top', (e, on) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || !isAppUrl(e.senderFrame?.url || e.sender.getURL())) return false;
+  if (typeof on === 'boolean') win.setAlwaysOnTop(on, 'floating');
+  return win.isAlwaysOnTop();
+});
+
 ipcMain.on('set-theme', (_e, mode) => {
   if (['system', 'light', 'dark'].includes(mode)) nativeTheme.themeSource = mode;
 });
@@ -297,6 +313,7 @@ ipcMain.handle('pick-folder', async (e) => {
 });
 
 // For automated tests: the right-click menu that would appear for given params (labels only).
+global.__terminalCount = () => terminalCount();
 global.__contextMenuLabels = (params) =>
   contextMenuTemplate(BrowserWindow.getAllWindows()[0], params).map((i) => i.label || i.role || i.type);
 global.__contextMenuClick = (params, label) =>
@@ -319,6 +336,7 @@ app.whenReady().then(async () => {
     return;
   }
   baseUrl = `http://127.0.0.1:${server.port}`;
+  setupTerminal({ getVault: () => server?.vault(), isAppUrl });
   buildMenu();
   createWindow();
   app.on('activate', () => {
@@ -336,6 +354,7 @@ app.on('before-quit', (e) => {
   if (closing || !server) return;
   e.preventDefault();
   closing = true;
+  killAllTerminals();
   // Give open pages a moment to save, then stop the server.
   Promise.all(
     BrowserWindow.getAllWindows().map((w) => w.webContents.executeJavaScript('window.__flushNotes?.()', true).catch(() => {})),

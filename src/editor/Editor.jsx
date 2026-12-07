@@ -22,6 +22,7 @@ import TableControls, { TableKeys } from './TableControls.jsx';
 import { ImageGroup } from './ImageGroup.jsx';
 import { IMG_MIME, blockDropPos, insertFiles, moveImageToBlock } from './images.js';
 import { FileAttachment, MediaBlock } from './media.js';
+import { Toggle, ToggleBody, ToggleSummary } from './toggle.js';
 import { AtMention, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
@@ -80,7 +81,14 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: 'var(--accent)', width: 3 } }),
       Placeholder.configure({
-        placeholder: ({ node }) => (node.type.name === 'heading' ? `Heading ${node.attrs.level}` : 'Write something… (type @ to link a page)'),
+        includeChildren: true,
+        placeholder: ({ node, pos, editor: ed }) => {
+          if (node.type.name === 'heading') return `Heading ${node.attrs.level}`;
+          if (node.type.name === 'toggleSummary') return 'Toggle title';
+          const parent = ed.state.doc.resolve(pos).parent.type.name;
+          if (parent === 'doc') return 'Write something… (type @ to link a page)';
+          return parent === 'toggleBody' ? 'Hidden content' : '';
+        },
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -95,6 +103,9 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       ImageGroup,
       MediaBlock,
       FileAttachment,
+      Toggle,
+      ToggleSummary,
+      ToggleBody,
       TrailingNode,
       AtMention,
       WikiMention,

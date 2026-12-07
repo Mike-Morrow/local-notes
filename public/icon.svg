@@ -1,36 +1,58 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- App icon: a green-and-black poison dart frog sitting in profile, on orange bands. -->
   <defs>
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#e9ecf0"/>
+    <clipPath id="plate"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6fe3dc"/>
+      <stop offset="1" stop-color="#2fb3b3"/>
+    </linearGradient>
+    <linearGradient id="skin2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fd8d3"/>
+      <stop offset="1" stop-color="#259fa2"/>
     </linearGradient>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)"/>
-  <g transform="translate(512 540) scale(1.06) translate(-526 -506)">
-    <g fill="#000">
-      <!-- tail -->
-      <path d="M338 688 L232 798 C220 811 232 826 247 817 L376 738 Z"/>
-      <!-- body -->
-      <path d="M462 452 C388 470 328 560 296 652 C278 708 284 752 316 760 C380 774 482 768 552 742 C630 712 670 636 662 556 C654 486 604 438 544 438 C512 438 486 444 462 452 Z"/>
-      <!-- head -->
-      <path d="M470 340 C478 300 520 286 556 288 C612 290 652 330 656 380 C660 430 622 466 568 470 C516 474 470 448 462 404 C458 382 462 360 470 340 Z"/>
-      <!-- swept-back crest feathers -->
-      <path d="M540 292 C500 280 452 278 412 262 C440 286 462 300 478 312 C446 312 418 318 392 334 C428 334 452 340 468 348 C444 358 426 372 414 392 C440 382 462 380 474 384 L500 330 Z"/>
-      <!-- beak -->
-      <path d="M636 352 C700 362 790 378 882 394 C790 402 700 412 640 424 Z"/>
-      <!-- legs -->
-      <path d="M500 752 L530 820 M554 748 L584 816" stroke="#000" stroke-width="16" stroke-linecap="round" fill="none"/>
-      <!-- feet gripping a perch -->
-      <path d="M488 834 Q540 802 604 832" stroke="#000" stroke-width="14" stroke-linecap="round" fill="none"/>
-    </g>
-    <g fill="#fff">
-      <!-- white throat patch sweeping back to the nape -->
-      <path d="M648 418 C632 472 570 504 504 502 C474 501 454 488 448 468 C498 478 572 466 620 424 C630 416 640 414 648 418 Z"/>
-      <!-- wing highlight -->
-      <path d="M618 520 C644 570 636 642 586 694 C580 699 572 694 577 687 C614 632 624 576 608 526 Z"/>
-      <!-- eye ring -->
-      <circle cx="600" cy="366" r="25"/>
-    </g>
-    <circle cx="600" cy="366" r="15" fill="#000"/>
+  <g clip-path="url(#plate)">
+    <rect x="100" y="100" width="824" height="138" fill="#ffa462"/>
+    <rect x="100" y="237" width="824" height="138" fill="#ff9855"/>
+    <rect x="100" y="374" width="824" height="138" fill="#fc8c4a"/>
+    <rect x="100" y="511" width="824" height="138" fill="#f8803f"/>
+    <rect x="100" y="648" width="824" height="138" fill="#f37435"/>
+    <rect x="100" y="785" width="824" height="139" fill="#ec692c"/>
+    <!-- ground shadow -->
+    <ellipse cx="505" cy="752" rx="300" ry="26" fill="#8a2f00" opacity=".22"/>
+  </g>
+  <g transform="translate(0 -20)">
+  <g stroke="#123b3e" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <!-- body and head -->
+    <path fill="url(#skin)" d="M240 716 C214 636 238 528 322 462 C402 400 512 370 592 338 C652 314 718 306 768 334
+      C806 356 832 380 838 400 C842 416 830 426 808 430 C770 437 736 446 708 466 C688 482 676 506 666 536
+      L636 616 C622 660 594 700 552 722 C488 752 316 762 240 716 Z"/>
+    <!-- back thigh -->
+    <path fill="url(#skin2)" d="M292 690 C290 620 372 586 466 604 C540 618 584 656 566 698 C552 730 486 746 402 742
+      C336 738 294 722 292 690 Z"/>
+    <!-- back foot, along the ground -->
+    <path fill="url(#skin2)" d="M420 726 C490 730 566 734 626 740 C664 744 698 750 720 762 C706 774 674 776 644 774
+      L556 772 C510 772 460 770 420 766 Z"/>
+    <!-- front leg -->
+    <path fill="url(#skin2)" d="M598 566 C624 532 668 532 680 572 C690 630 694 690 700 738 C724 746 752 754 768 766
+      C748 778 714 778 688 776 L656 774 C650 716 634 650 604 610 C592 594 590 578 598 566 Z"/>
+  </g>
+  <!-- brown spots -->
+  <g fill="#5b382c" opacity=".92">
+    <path d="M388 470 C420 446 470 446 486 470 C500 494 474 520 440 522 C404 524 368 496 388 470 Z"/>
+    <path d="M540 410 C566 394 604 398 612 420 C620 442 594 460 566 458 C536 456 518 428 540 410 Z"/>
+    <path d="M300 590 C312 560 352 556 366 578 C378 598 358 622 332 622 C306 622 292 608 300 590 Z"/>
+    <path d="M500 540 C524 524 566 530 572 556 C578 580 548 594 520 590 C492 586 480 556 500 540 Z"/>
+    <path d="M380 660 C404 646 444 652 448 676 C452 698 420 710 396 704 C372 698 362 674 380 660 Z"/>
+    <path d="M676 372 C690 360 708 362 712 376 C714 390 700 398 688 394 C676 390 670 382 676 372 Z"/>
+    <path d="M640 610 C652 598 674 602 678 620 C682 638 666 648 652 644 C638 640 632 624 640 610 Z"/>
+  </g>
+  <!-- mouth -->
+  <path d="M836 404 C800 420 756 424 716 418" fill="none" stroke="#123b3e" stroke-width="9" stroke-linecap="round"/>
+  <!-- eye -->
+  <circle cx="742" cy="354" r="30" fill="#0d1416" stroke="#123b3e" stroke-width="8"/>
+  <circle cx="752" cy="344" r="9" fill="#fff" opacity=".9"/>
+  <!-- glossy highlight along the back -->
+  <path d="M330 492 C400 430 500 396 580 372" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="14" stroke-linecap="round"/>
   </g>
 </svg>
