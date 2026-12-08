@@ -4,7 +4,7 @@ A Notion-style note-taking app that runs **entirely on your own computer**, in y
 Your notes are plain Markdown files in a folder you choose — an
 [Obsidian](https://obsidian.md)-compatible vault — so they stay readable and portable forever.
 
-- ✍️ **Notion-like editing** — a Substack-style formatting toolbar and Markdown shortcuts
+- ✍️ **Notion-like editing** — a formatting toolbar (hide it with the **T≡** button or ⌥⌘F) and Markdown shortcuts
 - 🔎 **Search** — across page names, folder names, front matter and text (⌘P)
 - 🎨 **Your colors** — light/dark/auto, an accent color, and cool-to-warm background tones
 - 📁 **Pages and folders** — a sidebar that mirrors your vault on disk; nested sub-pages
@@ -12,7 +12,7 @@ Your notes are plain Markdown files in a folder you choose — an
 - 🖼️ **Images done right** — paste or drop, place side by side, resize and crop in place (non-destructive)
 - 🎬 **Media and files** — video and audio play inline; PDFs and other files attach as clickable chips, and PDFs can be previewed right in the page
 - 📊 **Tables** — add, delete and drag rows/columns; resize columns
-- 💻 **Built-in terminal** (desktop app) — a shell in your vault that knows which page you opened it from; one click starts Claude Code with that context
+- 💻 **Built-in terminal** (desktop app) — a shell in your vault that knows which page you opened it from; **Claude Code** starts it with that context, on Haiku (quick edits) or your usual model; the **✕** ends the terminal and everything running in it
 - 🔄 **Works alongside Obsidian** — edits made in either app show up in the other
 - 🔒 **Private by design** — no accounts, no cloud, no telemetry; the server only listens on `localhost`
 
@@ -152,8 +152,8 @@ open.
 | Rename a page | Edit the big title at the top of the page (the title *is* the file name) |
 | Add a sub-page | Right-click → Add sub-page, or toolbar **Link to page** → *New sub-page* |
 | Delete | Click a page or folder in the sidebar to select it, then press **⌫** (or right-click → Delete). It moves to the vault's `.trash`; **Undo** in the notice, or **⌘Z**, puts it back |
-| Copy a page's markdown | First toolbar button: copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
-| Copy a page's file path | Second toolbar button: copies the full path of the `.md` file on disk |
+| Copy a page's markdown | Copy group, first button: copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
+| Copy a page's file path | Copy group, second button: copies the full path of the `.md` file on disk |
 | Move the selection | **↑ / ↓** while a sidebar row is selected |
 | Pin a page to the top | Right-click → Pin to top. Drag pinned pages to reorder them; hover one to unpin |
 
@@ -296,7 +296,7 @@ one to open that page. Renaming or moving a page updates links to it across the 
 
 ### Media and files
 
-The toolbar's **Upload media** button (📎), pasting, or dragging files in all work for any file:
+The toolbar's **Upload** button (📎), pasting, or dragging files in all work for any file:
 
 - **Images** become image blocks (see below).
 - **Video and audio** (mp4, mov, webm, mp3, wav, m4a, …) play inline, with a *Remove* button.
@@ -311,7 +311,7 @@ Files are saved in the vault's `attachments/` folder.
 
 ### Images
 
-- **Add:** paste (⌘V), drag files in, or use the toolbar's **Upload media** button.
+- **Add:** paste (⌘V), drag files in, or use the toolbar's **Upload** button.
 - **Side by side:** drag an image onto the left or right half of another image, or select an image
   and paste a new one. Images in a row share the same height.
 - **Select:** click an image to select just that one (blue ring; the others fade). Click the

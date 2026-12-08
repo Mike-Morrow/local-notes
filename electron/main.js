@@ -269,6 +269,7 @@ function buildMenu() {
         { label: 'Hide / Show Page List', accelerator: 'Alt+CmdOrCtrl+\\', click: () => send('toggle-lists') },
         { label: 'Toggle Dark Mode', accelerator: 'Shift+CmdOrCtrl+D', click: () => send('toggle-theme') },
         { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: () => send('toggle-terminal') },
+        { label: 'Toggle Formatting Toolbar', accelerator: 'Alt+CmdOrCtrl+F', click: () => send('toggle-toolbar') },
         { label: 'Page History…', accelerator: 'Shift+CmdOrCtrl+H', click: () => send('page-history') },
         { label: 'Secrets…', accelerator: 'Shift+CmdOrCtrl+K', click: () => send('secrets') },
         { type: 'separator' },

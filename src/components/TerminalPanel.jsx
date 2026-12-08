@@ -15,6 +15,13 @@ const HEIGHT_KEY = 'local-notes:terminal-height';
 const MIN_H = 120;
 const DEFAULT_H = 280;
 
+// Which model Claude Code starts with. The alias always means that family's latest model; the
+// choice applies to this launch only (your own Claude Code settings are left alone).
+const MODELS = [
+  { id: 'haiku', name: 'Haiku', note: 'Fast: formatting, cleanup, small edits' },
+  { id: '', name: 'Claude’s default', note: 'Your usual Claude Code model' },
+];
+
 const LIGHT_ANSI = {
   black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#7d4e00', blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
   brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
@@ -68,6 +75,19 @@ export default function TerminalPanel({ open, request, onClose, onError }) {
   const fitRef = useRef(null);
   const sessionRef = useRef(null); // { id, ctx, alive }
   const [session, setSession] = useState(null); // for the header
+  const [modelMenu, setModelMenu] = useState(false);
+  const modelRef = useRef(null);
+  useEffect(() => {
+    if (!modelMenu) return;
+    const onDown = (e) => modelRef.current && !modelRef.current.contains(e.target) && setModelMenu(false);
+    const onKey = (e) => e.key === 'Escape' && setModelMenu(false);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [modelMenu]);
   const [height, setHeight] = useState(() => {
     const h = Number(localStorage.getItem(HEIGHT_KEY));
     return h >= MIN_H ? h : DEFAULT_H;
@@ -231,12 +251,18 @@ export default function TerminalPanel({ open, request, onClose, onError }) {
     window.addEventListener('mouseup', up);
   };
 
-  const startClaude = () => {
+  const startClaude = (m) => {
     const s = sessionRef.current;
     if (!s?.alive) return;
     // The page context travels in an environment variable, so nothing needs quoting here.
-    native.write(s.id, 'claude --append-system-prompt "$LOCAL_NOTES_CONTEXT"\r');
+    // Model ids come from MODELS only, so they're safe to put on the command line.
+    const flag = MODELS.some((x) => x.id === m) && m ? ` --model ${m}` : '';
+    native.write(s.id, `claude${flag} --append-system-prompt "$LOCAL_NOTES_CONTEXT"\r`);
     termRef.current?.focus();
+  };
+  const pickModel = (m) => {
+    setModelMenu(false);
+    startClaude(m);
   };
 
   // End the session and everything running in it, and hide the panel. Opening the terminal again starts fresh.
@@ -265,9 +291,31 @@ export default function TerminalPanel({ open, request, onClose, onError }) {
           </span>
         )}
         <span className="topbar-spacer" />
-        <button className="terminal-btn" onClick={startClaude} disabled={!session?.alive} title="Start Claude Code here, told which page you opened the terminal from">
-          Claude Code
-        </button>
+        <div className="terminal-split" ref={modelRef}>
+          <button
+            className={`terminal-btn${modelMenu ? ' active' : ''}`}
+            onClick={() => setModelMenu((o) => !o)}
+            disabled={!session?.alive}
+            title="Start Claude Code here (choose a model), told which page you opened the terminal from"
+            aria-haspopup="menu"
+            aria-expanded={modelMenu}
+          >
+            Claude Code
+          </button>
+          {modelMenu && (
+            <div className="terminal-menu" role="menu">
+              <div className="terminal-menu-head">Choose a model to start Claude Code</div>
+              {MODELS.map((m) => (
+                <button key={m.id || 'default'} role="menuitem" className="terminal-menu-item" onClick={() => pickModel(m.id)}>
+                  <span>
+                    <span className="terminal-menu-name">{m.name}</span>
+                    <span className="terminal-menu-note">{m.note}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button
           className="terminal-btn icon kill"
           onClick={killSession}

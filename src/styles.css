@@ -381,6 +381,8 @@ input, textarea { font: inherit; color: inherit; }
 /* ---------- formatting toolbar (Substack-style) ---------- */
 .toolbar-slot { flex: 0 0 auto; border-bottom: 1px solid var(--border); }
 .toolbar-slot:empty { display: none; }
+/* Hidden, but still mounted: its pop-ups (e.g. the ⌘K link box) can still open, just under the top bar. */
+.toolbar-slot.toolbar-hidden { height: 0; overflow: hidden; border-bottom: 0; }
 .toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; padding: 7px 20px;
 }
@@ -839,6 +841,17 @@ body.resizing-terminal .terminal-host { pointer-events: none; }
 }
 .terminal-btn.icon { width: 26px; padding: 0; justify-content: center; }
 .terminal-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.terminal-split { position: relative; display: inline-flex; align-items: center; }
+.terminal-btn.active { background: var(--active); color: var(--text); }
+.terminal-menu {
+  position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 70; min-width: 250px; padding: 4px;
+  display: flex; flex-direction: column; background: var(--popover); box-shadow: var(--shadow); border-radius: 8px;
+}
+.terminal-menu-head { padding: 4px 8px 6px; font-size: 11.5px; color: var(--faint); }
+.terminal-menu-item { display: flex; gap: 6px; align-items: flex-start; padding: 6px 8px; border-radius: 5px; text-align: left; }
+.terminal-menu-item:hover { background: var(--hover); }
+.terminal-menu-name { display: block; font-size: 13px; color: var(--text); }
+.terminal-menu-note { display: block; font-size: 11.5px; color: var(--faint); }
 .terminal-btn.kill:hover { color: var(--danger); }
 .terminal-btn:disabled { opacity: 0.45; cursor: default; }
 .terminal-host { flex: 1; min-height: 0; padding: 6px 14px 6px 14px; overflow: hidden; }

@@ -96,6 +96,22 @@ export default function App() {
       return next;
     });
   }, []);
+  // The formatting toolbar under the top bar can be hidden (remembered). Shortcuts keep working.
+  const [toolbarOn, setToolbarOn] = useState(() => {
+    try {
+      return localStorage.getItem('local-notes:toolbar') !== 'hidden';
+    } catch {
+      return true;
+    }
+  });
+  const toggleToolbar = useCallback(() => {
+    setToolbarOn((o) => {
+      try {
+        localStorage.setItem('local-notes:toolbar', o ? 'hidden' : 'shown');
+      } catch {}
+      return !o;
+    });
+  }, []);
   // Sidebar width: drag its right edge. Hiding the sidebar (or double-clicking the edge) puts it back to the default.
   const [sidebarW, setSidebarW] = useState(() => {
     const w = Number(localStorage.getItem(SIDEBAR_W_KEY));
@@ -665,6 +681,7 @@ export default function App() {
     } else if (action === 'redo') document.execCommand('redo');
     else if (action === 'toggle-theme') cycleTheme();
     else if (action === 'toggle-terminal') toggleTerminal();
+    else if (action === 'toggle-toolbar') toggleToolbar();
   };
   useEffect(() => window.localNotesNative?.onMenu((a) => menuRef.current(a)), []);
   // Lets the desktop app save open pages before it quits.
@@ -766,6 +783,22 @@ export default function App() {
                   : ''}
           </span>
           {page && (
+            <button
+              className={`topbar-icon${toolbarOn ? ' active' : ''}`}
+              onClick={toggleToolbar}
+              title={`${toolbarOn ? 'Hide' : 'Show'} formatting toolbar (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌥⌘F' : 'Ctrl+Alt+F'})`}
+              aria-label={toolbarOn ? 'Hide formatting toolbar' : 'Show formatting toolbar'}
+              aria-pressed={toolbarOn}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 7V5h11v2" />
+                <path d="M9.5 5v12" />
+                <path d="M7.5 17h4" />
+                <path d="M15 13h6M15 17h6" />
+              </svg>
+            </button>
+          )}
+          {page && (
             <button className="topbar-icon" onClick={openHistory} title="Page history" aria-label="Page history">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -791,7 +824,7 @@ export default function App() {
           )}
           <Appearance value={appearance} onChange={changeAppearance} />
         </header>
-        <div className="toolbar-slot" ref={setToolbarSlot} />
+        <div className={`toolbar-slot${toolbarOn ? '' : ' toolbar-hidden'}`} ref={setToolbarSlot} />
         <div className="scroller">
           {page ? (
             <article className="page" key={page.key}>
