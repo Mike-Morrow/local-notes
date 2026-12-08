@@ -6,6 +6,7 @@
 // opened again from a different page, which starts a fresh session).
 
 import { ipcMain } from 'electron';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import pty from 'node-pty';
@@ -32,15 +33,38 @@ function contextPrompt({ vault, file, kind, title }) {
     .join(' ');
 }
 
+// Ends the shell and everything running in it (Claude Code, servers, …): every process attached to
+// the terminal gets a hangup, and anything still there a moment later is force-quit.
 function kill(wcId) {
   const s = sessions.get(wcId);
   if (!s) return;
   sessions.delete(wcId);
+  // List them before the shell goes (afterwards they're no longer attached to the terminal).
+  const tty = String(s.proc.ptsName || s.proc._pty || '').replace(/^\/dev\//, '');
+  let pids = [];
+  if (/^ttys\d+$/.test(tty)) {
+    try {
+      pids = execFileSync('ps', ['-t', tty, '-o', 'pid='], { encoding: 'utf8', timeout: 2000 }).split(/\s+/).map(Number).filter((pid) => pid && pid !== process.pid);
+    } catch {
+      // nothing else running
+    }
+  }
+  const signalAll = (sig) => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, sig);
+      } catch {
+        // already gone
+      }
+    }
+  };
+  signalAll('SIGHUP');
   try {
     s.proc.kill();
   } catch {
     // already gone
   }
+  if (pids.length) setTimeout(() => signalAll('SIGKILL'), 1500).unref?.();
 }
 
 export function setupTerminal({ getVault, isAppUrl }) {

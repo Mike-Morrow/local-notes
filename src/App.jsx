@@ -23,6 +23,8 @@ const terminalAvailable = typeof window !== 'undefined' && !!window.localNotesNa
 const NOTE_W = 600;
 const NOTE_H = 372; // ≈ a 400px-tall window minus the title bar
 const isNoteSize = () => !!window.localNotesNative?.setOnTop && (window.innerWidth < NOTE_W || window.innerHeight < NOTE_H);
+const SecretsPanel = lazy(() => import('./components/SecretsPanel.jsx'));
+const PageHistory = lazy(() => import('./components/PageHistory.jsx'));
 const TerminalPanel = lazy(() => import('./components/TerminalPanel.jsx'));
 import { applyAppearance, getAppearance, nextMode, subscribe as onAppearance } from './theme.js';
 
@@ -149,6 +151,24 @@ export default function App() {
   useEffect(() => {
     if (!noteMode && onTop) window.localNotesNative.setOnTop(false).then(setOnTop, () => {});
   }, [noteMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Page history panel: { body } holds the page as it is now, to compare versions against.
+  const [historyPanel, setHistoryPanel] = useState(null);
+  const [secretsOpen, setSecretsOpen] = useState(false);
+  const openHistory = async () => {
+    if (!page || !editorRef.current) return;
+    try {
+      await editorRef.current.flush();
+    } catch {}
+    setHistoryPanel({ body: editorRef.current?.getBody() ?? page.body });
+  };
+  const restoreVersion = async (body) => {
+    try {
+      await api.snapshot(); // keep what's there now in the history before replacing it
+    } catch {}
+    editorRef.current?.setBody(body);
+    setHistoryPanel(null);
+    showError('Restored that version. ⌘Z undoes it.');
+  };
   const [appearance, setAppearance] = useState(getAppearance);
   const changeAppearance = (next) => setAppearance(applyAppearance(next));
   useEffect(() => onAppearance(setAppearance), []); // e.g. the saved look arriving at startup
@@ -166,6 +186,38 @@ export default function App() {
     setToast(msg);
     clearTimeout(showError.t);
     showError.t = setTimeout(() => setToast(null), 4500);
+  }, []);
+  bridge.toast = showError; // lets editor pieces (e.g. secret chips) show messages
+
+  // After a save, mark the page (and its folders) as just edited, so a "Recent" sidebar keeps up
+  // without reloading the whole tree.
+  const statusRef = useRef('saved');
+  const onEditorStatus = useCallback((st) => {
+    const saved = statusRef.current === 'saving' && st === 'saved';
+    statusRef.current = st;
+    setStatus(st);
+    const p = saved ? bridge.currentPath : null;
+    if (!p) return;
+    const now = Date.now();
+    const touch = (list) => {
+      let hit = false;
+      const next = list.map((n) => {
+        if (n.path === p) {
+          hit = true;
+          return { ...n, m: now };
+        }
+        if (n.type === 'folder' && p.startsWith(`${n.path}/`)) {
+          const r = touch(n.children);
+          if (r.hit) {
+            hit = true;
+            return { ...n, m: now, children: r.list };
+          }
+        }
+        return n;
+      });
+      return { list: next, hit };
+    };
+    setTree((t) => (t ? { ...t, pages: touch(t.pages).list } : t));
   }, []);
 
   const loadTree = useCallback(async () => {
@@ -597,6 +649,8 @@ export default function App() {
       return;
     }
     if (action === 'new-page') createPage(null, { folder: contextFolder() });
+    else if (action === 'page-history') openHistory();
+    else if (action === 'secrets') setSecretsOpen(true);
     else if (action === 'toggle-sidebar') toggleSidebar();
     else if (action === 'toggle-lists') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'toggle-lists' } }));
     else if (action === 'new-folder') {
@@ -647,6 +701,7 @@ export default function App() {
         onDeletePage={deletePage}
         onSwitchVault={() => setPicker(true)}
         onSearch={() => setSearchOpen(true)}
+        onSecrets={window.localNotesNative?.secrets ? () => setSecretsOpen(true) : null}
         pins={tree?.pins || []}
         onSetPins={setPins}
         onOpenVault={async (path) => {
@@ -710,6 +765,15 @@ export default function App() {
                   ? 'Not saved — changed elsewhere'
                   : ''}
           </span>
+          {page && (
+            <button className="topbar-icon" onClick={openHistory} title="Page history" aria-label="Page history">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </button>
+          )}
           {terminalAvailable && (
             <button
               className={`topbar-icon${termOpen ? ' active' : ''}`}
@@ -764,7 +828,7 @@ export default function App() {
               <PageEditor
                 ref={editorRef}
                 page={page}
-                onStatus={setStatus}
+                onStatus={onEditorStatus}
                 onError={showError}
                 onConflict={() => setConflict(true)}
                 onNavigate={(p) => navigate(p)}
@@ -814,6 +878,23 @@ export default function App() {
             )
           )}
         </div>
+        {secretsOpen && (
+          <Suspense fallback={null}>
+            <SecretsPanel
+              onOpenPage={(p) => {
+                setSecretsOpen(false);
+                navigate(p);
+              }}
+              onClose={() => setSecretsOpen(false)}
+              onError={showError}
+            />
+          </Suspense>
+        )}
+        {historyPanel && page && (
+          <Suspense fallback={null}>
+            <PageHistory page={page} currentBody={historyPanel.body} onRestore={restoreVersion} onClose={() => setHistoryPanel(null)} onError={showError} />
+          </Suspense>
+        )}
         {terminalAvailable && (
           <Suspense fallback={null}>
             {termRequest && <TerminalPanel open={termOpen} request={termRequest} onClose={toggleTerminal} onError={showError} />}

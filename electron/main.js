@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/app.js';
+import { setupSecrets } from './secrets.js';
 import { killAllTerminals, setupTerminal, terminalCount } from './terminal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -268,6 +269,8 @@ function buildMenu() {
         { label: 'Hide / Show Page List', accelerator: 'Alt+CmdOrCtrl+\\', click: () => send('toggle-lists') },
         { label: 'Toggle Dark Mode', accelerator: 'Shift+CmdOrCtrl+D', click: () => send('toggle-theme') },
         { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: () => send('toggle-terminal') },
+        { label: 'Page History…', accelerator: 'Shift+CmdOrCtrl+H', click: () => send('page-history') },
+        { label: 'Secrets…', accelerator: 'Shift+CmdOrCtrl+K', click: () => send('secrets') },
         { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
@@ -337,6 +340,7 @@ app.whenReady().then(async () => {
   }
   baseUrl = `http://127.0.0.1:${server.port}`;
   setupTerminal({ getVault: () => server?.vault(), isAppUrl });
+  setupSecrets({ isAppUrl });
   buildMenu();
   createWindow();
   app.on('activate', () => {

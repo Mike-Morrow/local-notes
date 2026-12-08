@@ -4,7 +4,7 @@
 // Rows are real links: ⌘-click / middle-click / ⇧-click open them in a new tab or window (a folder
 // opens as a page listing its contents). Right-click a row for its options. A clicked row is
 // "selected": ⌫ / Delete moves it to the trash (undoable), ↑/↓ move the selection.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { folderHash, isPlainClick, openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { api } from '../api.js';
 import { findChain } from '../paths.js';
@@ -19,7 +19,34 @@ function loadExpanded() {
   }
 }
 
+// How the Pages list is ordered. Folders stay above pages, and a folder's own page stays first.
+const SORT_KEY = 'local-notes:sort';
+const SORTS = [
+  ['recent', 'Last edited'],
+  ['created', 'Date created'],
+  ['name', 'Name (A–Z)'],
+];
+const byName = (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+const COMPARE = {
+  recent: (a, b) => (b.m || 0) - (a.m || 0) || byName(a, b),
+  created: (a, b) => (a.t || 0) - (b.t || 0) || byName(a, b),
+  name: byName,
+};
+function sortTree(list, mode) {
+  const cmp = COMPARE[mode] || COMPARE.recent;
+  return [...list]
+    .map((n) => (n.children?.length ? { ...n, children: sortTree(n.children, mode) } : n))
+    .sort((a, b) => (a.type === 'folder' ? 0 : 1) - (b.type === 'folder' ? 0 : 1) || (b.own ? 1 : 0) - (a.own ? 1 : 0) || cmp(a, b));
+}
+
 const Icon = {
+  sort: (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m3 16 4 4 4-4" />
+      <path d="M7 20V4" />
+      <path d="M11 4h10M11 8h7M11 12h4" />
+    </svg>
+  ),
   page: (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -124,12 +151,24 @@ export default function Sidebar({
   onDeletePage, // (pagePath)
   onSwitchVault,
   onSearch,
+  onSecrets,
   pins = [], // pinned page paths, in order
   onSetPins, // (newOrder)
   onOpenVault, // (path) — switch to another vault
 }) {
   const [expanded, setExpanded] = useState(loadExpanded);
   const [menu, setMenu] = useState(null); // right-click menu: { path, kind, x, y }
+  const [sort, setSort] = useState(() => {
+    const v = localStorage.getItem(SORT_KEY);
+    return COMPARE[v] ? v : 'recent';
+  });
+  const chooseSort = (v) => {
+    setSort(v);
+    try {
+      localStorage.setItem(SORT_KEY, v);
+    } catch {}
+  };
+  const sortedNodes = useMemo(() => sortTree(nodes, sort), [nodes, sort]);
   // Quick vault switcher (click the vault name).
   const [switcher, setSwitcher] = useState(null); // null = closed, else the recent vaults
   const switcherRef = useRef(null);
@@ -322,6 +361,7 @@ export default function Sidebar({
 
   const menuItems = (m) => {
     if (!m) return [];
+    if (m.kind === 'sort') return SORTS.map(([v, label]) => [label, () => chooseSort(v), false, v === sort ? '✓' : '']);
     if (m.kind === 'folder')
       return [
         ['Open in new tab', () => openInNewTab(folderHash(m.path))],
@@ -538,6 +578,15 @@ export default function Sidebar({
         <span>Search</span>
         <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘P' : 'Ctrl+P'}</kbd>
       </button>
+      {onSecrets && (
+        <button className="sidebar-search" onClick={onSecrets} title="Every secret in this vault">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+          <span>Secrets</span>
+        </button>
+      )}
       <div className="sidebar-section">
         {pinned.length > 0 && (
           <div className="pinned">
@@ -608,6 +657,15 @@ export default function Sidebar({
         )}
         <SectionHeader id="pages" label="Pages">
           <span className="sidebar-label-actions">
+            <button
+              title={`Sort pages: ${SORTS.find(([v]) => v === sort)[1]}`}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ kind: 'sort', x: r.left, y: r.bottom + 4 });
+              }}
+            >
+              {Icon.sort}
+            </button>
             <button title="New page" onClick={() => newPage(null)}>
               {Icon.plus}
             </button>
@@ -618,7 +676,7 @@ export default function Sidebar({
         </SectionHeader>
         {!hidden.pages && (
           <div className="tree">
-            {nodes.map((n) => renderNode(n, 0))}
+            {sortedNodes.map((n) => renderNode(n, 0))}
             {!nodes.length && <div className="tree-empty">No pages yet</div>}
           </div>
         )}

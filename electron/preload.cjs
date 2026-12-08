@@ -15,6 +15,15 @@ contextBridge.exposeInMainWorld('localNotesNative', {
   setOnTop: (on) => ipcRenderer.invoke('win:on-top', !!on),
   // Native "choose folder" dialog; resolves to a path or null.
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  // Secrets in notes: values are encrypted/decrypted in the desktop app; revealing or copying asks
+  // for Touch ID or your password. Each call resolves to { ok, ... } or { ok: false, error, cancelled }.
+  secrets: {
+    encrypt: (value) => ipcRenderer.invoke('secret:encrypt', value),
+    reveal: (token) => ipcRenderer.invoke('secret:reveal', token),
+    copy: (token) => ipcRenderer.invoke('secret:copy', token),
+    lock: () => ipcRenderer.invoke('secret:lock'),
+    status: () => ipcRenderer.invoke('secret:status'),
+  },
   // Embedded terminal: a shell in the vault folder, run by the desktop app.
   terminal: {
     start: (opts) => ipcRenderer.invoke('term:start', opts),

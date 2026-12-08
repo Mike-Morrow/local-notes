@@ -42,6 +42,10 @@ export const api = {
   renameFolder: (path, name) => req('POST', '/api/folder/rename', { path, name }),
   deleteFolder: (path) => req('DELETE', `/api/folder?path=${q(path)}`),
   renamePage: (path, title) => req('POST', '/api/page/rename', { path, title }),
+  secrets: () => req('GET', '/api/secrets'),
+  pageHistory: (path) => req('GET', `/api/history?path=${q(path)}`),
+  historyVersion: (v) => req('GET', `/api/history/version?v=${q(v)}`),
+  snapshot: () => req('POST', '/api/history/snapshot', {}),
   deletePage: (path) => req('DELETE', `/api/page?path=${q(path)}`),
   async uploadAttachment(file) {
     const res = await fetch('/api/attachments', {

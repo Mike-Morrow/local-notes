@@ -6,11 +6,13 @@
 //   ![](a.png) ![](b.png)                   -> several images in one paragraph = side-by-side row
 //   ![](a.png)<!--ln:crop=x,y,w,h-->        -> non-destructive crop (fractions of the original)
 //   - [ ] / - [x]                            -> to-dos
+//   `🔒 Label::v1:…`                         -> secret chip (value encrypted; see src/secrets.js)
 //   [[file.pdf]] / ![[file.pdf]]             -> file chip / chip with the PDF previewed below it
 //   > [!toggle]- Title / > content           -> toggle block (an Obsidian foldable callout; + = open)
 
 import MarkdownIt from 'markdown-it';
 import { mediaKind } from './editor/media.js';
+import { SECRET_RE, secretMarkdown } from './secrets.js';
 import {
   basename,
   dirname,
@@ -214,6 +216,18 @@ export function markdownToHtml(body, ctx) {
     c.textContent = c.textContent.replace(/\n+$/, '');
   });
 
+  // Secrets are inline code of the form `🔒 Label::v1:<ciphertext>`.
+  doc.querySelectorAll('code').forEach((c) => {
+    if (c.closest('pre')) return;
+    const m = SECRET_RE.exec(c.textContent);
+    if (!m) return;
+    const span = doc.createElement('span');
+    span.setAttribute('data-secret', '');
+    span.setAttribute('data-label', m[1].trim() || 'Secret');
+    span.setAttribute('data-token', m[2]);
+    c.replaceWith(span);
+  });
+
   // A toggle always has at least one (possibly empty) line of content.
   doc.querySelectorAll('div[data-toggle-body]').forEach((b) => {
     if (!b.children.length) b.innerHTML = '<p></p>';
@@ -349,6 +363,8 @@ function serializeInlineNode(n, ctx) {
   switch (n.type) {
     case 'hardBreak':
       return ctx.inTable ? '<br>' : '  \n';
+    case 'secret':
+      return secretMarkdown(n.attrs.label, n.attrs.token);
     case 'fileAttachment': {
       const { src, name, preview } = n.attrs;
       return `${preview ? '!' : ''}[[${src}${name && name !== basename(src) ? `|${name}` : ''}]]`;

@@ -6,6 +6,8 @@ import { bridge } from '../bridge.js';
 import { dirname } from '../paths.js';
 import { insertFiles, pickFiles } from './images.js';
 import { docToMarkdown, makeCtx } from '../markdown.js';
+import { secretsAvailable } from '../secrets.js';
+import { openNewSecret } from './SecretDialog.jsx';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl+';
@@ -21,6 +23,7 @@ const I = {
   undo: svg(<><path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" /></>),
   redo: svg(<><path d="M21 7v6h-6" /><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7" /></>),
   code: svg(<><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></>),
+  secret: svg(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>),
   link: svg(<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
   quote: svg(<><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 0-1 1.03V20c0 1 0 1 1 1z" /><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" /></>),
   bullet: svg(<><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h.01M3 12h.01M3 18h.01" /></>),
@@ -59,11 +62,11 @@ function useOutsideClose(open, close) {
   return ref;
 }
 
-function Btn({ icon, label, shortcut, active, disabled, onClick, className = '' }) {
+function Btn({ icon, label, text, shortcut, active, disabled, onClick, className = '' }) {
   return (
     <button
       type="button"
-      className={`tb-btn${active ? ' active' : ''} ${className}`}
+      className={`tb-btn${active ? ' active' : ''}${text ? ' tb-labelled' : ''} ${className}`}
       title={shortcut ? `${label} (${shortcut})` : label}
       aria-label={label}
       aria-pressed={active || undefined}
@@ -72,6 +75,7 @@ function Btn({ icon, label, shortcut, active, disabled, onClick, className = '' 
       onClick={onClick}
     >
       {icon}
+      {text && <span className="tb-text">{text}</span>}
     </button>
   );
 }
@@ -116,7 +120,11 @@ function pageFilePath() {
   return root ? `${root}/${rel}` : rel;
 }
 
-const Sep = () => <span className="tb-sep" />;
+const Group = ({ label, children }) => (
+  <div className="tb-group" role="group" aria-label={label}>
+    {children}
+  </div>
+);
 
 const STYLES = [
   { label: 'Normal text', short: `${MOD}${ALT}0`, isActive: (e) => e.isActive('paragraph'), run: (c) => c.setParagraph() },
@@ -367,6 +375,7 @@ function TableButton({ editor }) {
       <Btn
         icon={I.table}
         label="Insert table"
+        text="Table"
         // Insert after the selection rather than replacing selected text.
         onClick={() =>
           editor.chain().focus().setTextSelection(editor.state.selection.to).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
@@ -417,38 +426,49 @@ export default function Toolbar({ editor, onError }) {
   const c = () => editor.chain().focus();
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
-      <CopyBtn icon={I.copyMd} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />
-      <CopyBtn icon={I.copyPath} label="Copy file path" getText={pageFilePath} onError={onError} />
-      <Sep />
-      <Btn icon={I.undo} label="Undo" shortcut={`${MOD}Z`} disabled={!editor.can().undo()} onClick={() => c().undo().run()} />
-      <Btn icon={I.redo} label="Redo" shortcut={`${MOD}${SHIFT}Z`} disabled={!editor.can().redo()} onClick={() => c().redo().run()} />
-      <Sep />
-      <StyleMenu editor={editor} />
-      <Sep />
-      <Btn icon={<b className="tb-glyph">B</b>} label="Bold" shortcut={`${MOD}B`} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()} />
-      <Btn icon={<i className="tb-glyph serif">I</i>} label="Italic" shortcut={`${MOD}I`} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()} />
-      <Btn icon={<s className="tb-glyph">S</s>} label="Strikethrough" shortcut={`${MOD}${SHIFT}S`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()} />
-      <Btn icon={I.code} label="Inline code" shortcut={`${MOD}E`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()} />
-      <LinkButton editor={editor} />
-      <PageLinkButton editor={editor} />
-      <Sep />
-      <Btn icon={I.quote} label="Block quote" shortcut={`${MOD}${SHIFT}B`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()} />
-      <Btn icon={I.bullet} label="Bulleted list" shortcut={`${MOD}${SHIFT}8`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()} />
-      <Btn icon={I.ordered} label="Numbered list" shortcut={`${MOD}${SHIFT}7`} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()} />
-      <Btn icon={I.check} label="Checklist" shortcut={`${MOD}${SHIFT}9`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()} />
-      <Sep />
-      <Btn icon={I.codeBlock} label="Code block" shortcut={`${MOD}${ALT}C`} active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()} />
-      <Btn icon={I.toggle} label="Toggle (collapsible section)" shortcut={`${MOD}${ALT}T`} active={editor.isActive('toggle')} onClick={() => c().setToggle().run()} />
-      <Btn icon={I.divider} label="Divider" onClick={() => c().setHorizontalRule().run()} />
-      <Btn
-        icon={I.media}
-        label="Upload image, video, audio or file"
-        onClick={async () => {
-          const files = await pickFiles();
-          if (files.length) insertFiles(editor, files).catch((e) => onError?.(`Couldn't add file: ${e.message}`));
-        }}
-      />
-      <TableButton editor={editor} />
+      <Group label="History">
+        <Btn icon={I.undo} label="Undo" shortcut={`${MOD}Z`} disabled={!editor.can().undo()} onClick={() => c().undo().run()} />
+        <Btn icon={I.redo} label="Redo" shortcut={`${MOD}${SHIFT}Z`} disabled={!editor.can().redo()} onClick={() => c().redo().run()} />
+      </Group>
+      <Group label="Text style">
+        <StyleMenu editor={editor} />
+      </Group>
+      <Group label="Formatting">
+        <Btn icon={<b className="tb-glyph">B</b>} label="Bold" shortcut={`${MOD}B`} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()} />
+        <Btn icon={<i className="tb-glyph serif">I</i>} label="Italic" shortcut={`${MOD}I`} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()} />
+        <Btn icon={<s className="tb-glyph">S</s>} label="Strikethrough" shortcut={`${MOD}${SHIFT}S`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()} />
+        <Btn icon={I.code} label="Inline code" shortcut={`${MOD}E`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()} />
+        <LinkButton editor={editor} />
+        <PageLinkButton editor={editor} />
+      </Group>
+      <Group label="Blocks">
+        <Btn icon={I.bullet} label="Bulleted list" shortcut={`${MOD}${SHIFT}8`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()} />
+        <Btn icon={I.ordered} label="Numbered list" shortcut={`${MOD}${SHIFT}7`} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()} />
+        <Btn icon={I.check} label="Checklist" shortcut={`${MOD}${SHIFT}9`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()} />
+        <Btn icon={I.quote} label="Block quote" shortcut={`${MOD}${SHIFT}B`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()} />
+        <Btn icon={I.codeBlock} label="Code block" shortcut={`${MOD}${ALT}C`} active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()} />
+        <Btn icon={I.toggle} label="Toggle (collapsible section)" shortcut={`${MOD}${ALT}T`} active={editor.isActive('toggle')} onClick={() => c().setToggle().run()} />
+        <Btn icon={I.divider} label="Divider" onClick={() => c().setHorizontalRule().run()} />
+      </Group>
+      <Group label="Insert">
+        <Btn
+          icon={I.media}
+          label="Upload image, video, audio, PDF or other file (or drag files into the page)"
+          text="Upload"
+          onClick={async () => {
+            const files = await pickFiles();
+            if (files.length) insertFiles(editor, files).catch((e) => onError?.(`Couldn't add file: ${e.message}`));
+          }}
+        />
+        <TableButton editor={editor} />
+        {secretsAvailable && (
+          <Btn icon={I.secret} label="Secret (encrypted; select text first to turn it into one)" text="Secret" shortcut={`${MOD}${SHIFT}L`} onClick={openNewSecret} />
+        )}
+      </Group>
+      <Group label="Copy">
+        <CopyBtn icon={I.copyMd} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />
+        <CopyBtn icon={I.copyPath} label="Copy file path" getText={pageFilePath} onError={onError} />
+      </Group>
     </div>
   );
 }

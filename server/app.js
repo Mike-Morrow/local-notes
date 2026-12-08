@@ -8,6 +8,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Vault, HttpError } from './vault.js';
+import { History } from './history.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = path.join(os.homedir(), '.local-notes');
@@ -67,13 +68,21 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     const abs = path.resolve(expandHome(dir));
     if (create) await fs.mkdir(abs, { recursive: true });
     if (!(await isDir(abs))) throw new HttpError(400, `Not a folder: ${abs}`);
-    vault?.close();
-    vault = new Vault(abs, (paths) => broadcast({ type: 'change', paths }));
+    if (vault) {
+      await vault.history?.close();
+      vault.close();
+    }
+    vault = new Vault(abs, (paths) => {
+      broadcast({ type: 'change', paths });
+      vault?.history?.schedule(); // edits made outside the app (Obsidian, Claude Code…) count too
+    });
     const moved = await vault.migrateLegacy().catch((e) => {
       console.warn('[local-notes] could not reorganize pages:', e.message);
       return 0;
     });
     if (moved) console.log(`[local-notes] moved ${moved} page(s) inside their folders`);
+    vault.history = new History(abs, { baseDir: path.join(CONFIG_DIR, 'history') });
+    vault.history.snapshot('Opened').catch((e) => console.warn('[local-notes] history snapshot failed:', e.message));
     config.lastVault = abs;
     config.recent = [abs, ...(config.recent || []).filter((p) => p !== abs)].slice(0, 8);
     await saveConfig(config);
@@ -94,6 +103,11 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     next();
   });
   app.use(express.json({ limit: '25mb' }));
+  // Any change made through the app (save, rename, delete…) schedules a history snapshot.
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET') res.on('finish', () => res.statusCode < 400 && vault?.history?.schedule());
+    next();
+  });
 
   const h = (fn) => async (req, res) => {
     try {
@@ -181,6 +195,23 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.get('/api/search', h(async (req, res) => res.json({ results: await V().search(String(req.query.q || '')) })));
 
   // ---- pages ----
+  app.get('/api/secrets', h(async (req, res) => res.json({ secrets: await V().listSecrets() })));
+
+  // ---- page history ----
+  app.get(
+    '/api/history',
+    h(async (req, res) => {
+      const v = V();
+      const rel = String(req.query.path || '');
+      v.pageAbs(rel); // validates the path
+      if (!v.history) return res.json({ versions: [] });
+      await v.history.snapshot(); // so the list ends with what's on disk now
+      res.json({ versions: await v.history.pageHistory(rel) });
+    }),
+  );
+  app.get('/api/history/version', h(async (req, res) => res.json({ body: await V().history.versionBody(req.query.v) })));
+  app.post('/api/history/snapshot', h(async (req, res) => res.json({ commit: await V().history?.snapshot() })));
+
   app.get('/api/tree', h(async (req, res) => res.json(await V().tree())));
   app.get('/api/page', h(async (req, res) => res.json(await V().readPage(req.query.path))));
   app.put(
@@ -346,6 +377,7 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     url: `http://${hosts[0] === '::1' ? '[::1]' : hosts[0] === '127.0.0.1' ? 'localhost' : hosts[0]}:${actualPort}`,
     vault: () => (vault ? vault.root : null),
     close: async () => {
+      await vault?.history?.close();
       vault?.close();
       await Promise.all(servers.map((s) => new Promise((r) => s.close(() => r()))));
     },

@@ -204,6 +204,9 @@ version** or **Load the other version**.
   note showing just the page (title and text, still fully editable). The pin in its corner keeps it
   on top of other windows. Make the window bigger again to get the full layout back (this also
   unpins it). New windows still open at your last normal size.
+- **Page order:** the sidebar lists pages by **last edited** (newest first) by default. Use the sort
+  button next to *Pages* to switch to **date created** or **name (A–Z)**; your choice is remembered.
+  Folders stay above pages, and a folder's own page stays at the top of the folder.
 - **Sidebar width:** drag the sidebar's right edge to resize it. Hiding and showing the sidebar
   (⌘\\) puts it back to the default width (so does double-clicking the edge).
 - **Toggles** (collapsible sections): click the chevron to show or hide what's inside. Select some
@@ -220,6 +223,40 @@ version** or **Load the other version**.
   (use Ctrl instead of ⌘ on Windows/Linux).
 
 Everything saves automatically about half a second after you stop typing.
+
+### Secrets (desktop app)
+
+Keep passwords, API keys and recovery codes in a page without leaving them readable in the file.
+
+- **Add:** click the 🔒 toolbar button (⌘⇧L), give it a label, and paste the value (it can span
+  several lines). Select text first to turn that text into a secret.
+- In the page it shows as **🔒 Label ••••••**. Click 👁 to reveal it, or the copy button to copy it
+  (the clipboard clears itself after 30 seconds). Click the label to edit or delete it.
+- **Revealing, copying or editing asks for Touch ID** (or your Mac password), then stays unlocked
+  for 5 minutes.
+- **Secrets** in the sidebar (or View → Secrets…, ⌘⇧K) lists every secret in the vault with the
+  page it's on; reveal or copy from there, or **Lock now** to ask for Touch ID again.
+- **How it's stored:** the file contains only the label and an encrypted value
+  (`` `🔒 Label::v1:…` ``), so page history, sync, Obsidian and Claude Code never see the secret
+  itself. The key lives in your Mac's Keychain, so secrets unlock **only on this Mac**.
+- Converting text that's already in a page encrypts it from then on, but earlier copies of that
+  page in page history (and in any backups) still contain the plain text.
+
+### Page history
+
+The app keeps a history of your pages, so you can see or bring back earlier versions.
+
+- **Open it** with the 🕘 button at the top right (or **View → Page History…**, ⌘⇧H).
+- Pick a version on the left to see the page **as it was**, or switch to **Changes since** to see
+  what was added and removed since then. **Restore this version** puts it back in the page (⌘Z
+  undoes the restore; what you had is kept in the history too).
+- **Snapshots** are taken when a vault opens, about 30 seconds after you stop editing (at most
+  every 3 minutes while you keep going), and when you quit. Edits made outside the app (Obsidian,
+  Claude Code in the terminal…) are picked up too.
+- A page keeps its history when you rename or move it.
+- **Where it's kept:** a git repository in `~/.local-notes/history/`, *outside* your vault — the
+  vault folder is left exactly as it is, and a vault that's already a git repo isn't affected.
+  Only pages (`.md` files) are tracked, not attachments, so it stays small.
 
 To **select text**, you can start dragging from the empty space beside, above or below it — the
 selection snaps to the nearest line.

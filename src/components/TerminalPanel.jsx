@@ -239,6 +239,16 @@ export default function TerminalPanel({ open, request, onClose, onError }) {
     termRef.current?.focus();
   };
 
+  // End the session and everything running in it, and hide the panel. Opening the terminal again starts fresh.
+  const killSession = () => {
+    const s = sessionRef.current;
+    sessionRef.current = null;
+    setSession(null);
+    if (s?.alive) native.kill(s.id);
+    termRef.current?.reset();
+    onClose();
+  };
+
   if (!native) return null;
   const ctx = session?.ctx;
   return (
@@ -257,6 +267,14 @@ export default function TerminalPanel({ open, request, onClose, onError }) {
         <span className="topbar-spacer" />
         <button className="terminal-btn" onClick={startClaude} disabled={!session?.alive} title="Start Claude Code here, told which page you opened the terminal from">
           Claude Code
+        </button>
+        <button
+          className="terminal-btn icon kill"
+          onClick={killSession}
+          title="End terminal: quits Claude Code and anything else running in it, and closes the panel"
+          aria-label="End terminal"
+        >
+          {icon(<path d="M18 6 6 18M6 6l12 12" />)}
         </button>
         <button className="terminal-btn icon" onClick={onClose} title="Hide terminal (⌃`)" aria-label="Hide terminal">
           {icon(<path d="m6 9 6 6 6-6" />)}

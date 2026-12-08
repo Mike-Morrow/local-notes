@@ -271,9 +271,9 @@ export class Vault {
     } catch {
       return [];
     }
-    const stamp = async (rel) => {
+    const stats = async (rel) => {
       const st = await fs.stat(this.abs(rel)).catch(() => null);
-      return st ? st.birthtimeMs || st.ctimeMs : 0;
+      return st ? { t: st.birthtimeMs || st.ctimeMs, m: st.mtimeMs } : { t: 0, m: 0 };
     };
     const own = relDir ? posix.basename(relDir).toLowerCase() : null;
     const folders = [];
@@ -284,15 +284,19 @@ export class Vault {
       if (e.isDirectory()) {
         const children = await this.scanDir(rel, files);
         if (!relDir && e.name === ATTACHMENTS) continue; // images only; not shown
-        folders.push({ type: 'folder', title: e.name, path: rel, children, t: await stamp(rel) });
+        const st = await stats(rel);
+        // A folder counts as last edited when anything inside it was.
+        const m = children.reduce((max, c) => Math.max(max, c.m || 0), 0) || st.m;
+        folders.push({ type: 'folder', title: e.name, path: rel, children, t: st.t, m });
       } else if (e.isFile()) {
         if (/\.md$/i.test(e.name)) {
           const title = e.name.slice(0, -3);
-          pages.push({ type: 'page', title, path: rel, children: [], t: await stamp(rel), own: title.toLowerCase() === own });
+          pages.push({ type: 'page', title, path: rel, children: [], ...(await stats(rel)), own: title.toLowerCase() === own });
         } else if (isAttachment(e.name)) files.push(rel);
       }
     }
-    // Notion-like ordering inside each group: oldest first, so new items show up at the bottom.
+    // Default order (the sidebar re-sorts by its own setting): oldest first, so new items show up
+    // at the bottom.
     const byTime = (a, b) => a.t - b.t || a.title.localeCompare(b.title, undefined, { numeric: true });
     folders.sort(byTime);
     pages.sort((a, b) => (b.own ? 1 : 0) - (a.own ? 1 : 0) || byTime(a, b));
@@ -780,6 +784,18 @@ export class Vault {
   }
 
   // Page text cached by modification time, so repeated searches are fast.
+  // Every secret in the vault: [{ label, token, path }]. Values stay encrypted (only the desktop
+  // app can unlock them).
+  async listSecrets() {
+    const out = [];
+    const re = /`🔒 ?([^`\n]*?)::(v1:[A-Za-z0-9+/]+={0,2})`/g;
+    for (const rel of await this.listMarkdown()) {
+      const text = await this.readCached(rel).catch(() => '');
+      for (const m of String(text).matchAll(re)) out.push({ label: m[1].trim() || 'Secret', token: m[2], path: rel });
+    }
+    return out;
+  }
+
   async readCached(rel) {
     this.readCache ??= new Map();
     const abs = this.abs(rel);

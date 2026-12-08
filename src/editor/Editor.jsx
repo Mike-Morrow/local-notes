@@ -23,6 +23,8 @@ import { ImageGroup } from './ImageGroup.jsx';
 import { IMG_MIME, blockDropPos, insertFiles, moveImageToBlock } from './images.js';
 import { FileAttachment, MediaBlock } from './media.js';
 import { Toggle, ToggleBody, ToggleSummary } from './toggle.js';
+import { Secret } from './secret.js';
+import SecretDialog from './SecretDialog.jsx';
 import { AtMention, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
@@ -103,6 +105,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       ImageGroup,
       MediaBlock,
       FileAttachment,
+      Secret,
       Toggle,
       ToggleSummary,
       ToggleBody,
@@ -254,6 +257,14 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       return flush({ force: true });
     },
     focus: (where = 'start') => editorRef.current?.commands.focus(where),
+    // Page history: the page as Markdown now, and replacing it with an older version. The
+    // replacement is a normal edit, so it saves and ⌘Z undoes it.
+    getBody: () => (editorRef.current ? docToMarkdown(editorRef.current.getJSON(), ctx()) : null),
+    setBody: (md) => {
+      const ed = editorRef.current;
+      if (!ed) return;
+      ed.chain().setContent(markdownToHtml(md, ctx()), true).focus('start').run();
+    },
     // Clicking below the content starts a fresh empty block, like Notion.
     focusEnd: () => focusEndRef.current?.(),
     // After a page is renamed, point links to it (and its sub-pages) at the new path.
@@ -370,6 +381,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
         <EditorContent editor={editor} onClick={onClick} onAuxClick={onAuxClick} />
         <TableControls editor={editor} wrapRef={wrapRef} />
       </div>
+      <SecretDialog editor={editor} />
     </>
   );
 });
