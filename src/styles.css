@@ -645,6 +645,21 @@ a.crumb.folder:hover { background: var(--hover); }
 }
 .ln-editor a.file-chip:hover { background: var(--active); }
 .ln-editor a.file-chip.ProseMirror-selectednode { box-shadow: 0 0 0 2px var(--accent-soft); }
+/* PDF preview (toggled by the eye button on a PDF's chip) */
+.ln-editor .file-attachment { display: inline; }
+.ln-editor .file-attachment.previewing { display: block; margin: 4px 0; }
+.ln-editor .file-chip-preview {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: 2px; vertical-align: middle;
+  border-radius: 5px; color: var(--faint); cursor: pointer;
+}
+.ln-editor .file-chip-preview:hover { background: var(--hover); color: var(--text); }
+.ln-editor .file-chip-preview[aria-pressed='true'] { color: var(--accent); }
+.ln-editor .pdf-preview {
+  display: block; height: 480px; min-height: 160px; max-height: 90vh; margin-top: 6px; resize: vertical; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--block-bg);
+}
+.ln-editor .pdf-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
+.ln-editor .file-attachment.ProseMirror-selectednode .file-chip { box-shadow: 0 0 0 2px var(--accent-soft); }
 .file-chip-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- collapsible sidebar (focused writing) ---------- */

@@ -939,11 +939,25 @@ function PageTitle({ title, autoFocus, onCommit, onEnter }) {
     committed.current = title;
   }, [title]);
 
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = ref.current;
+    if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+  };
+  useLayoutEffect(fit, [value]);
+  // Re-fit when the layout around it changes (window width, note mode's smaller font, fonts loading).
+  useEffect(() => {
+    const el = ref.current;
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el.parentElement);
+    window.addEventListener('resize', fit);
+    document.fonts?.ready.then(fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, []);
 
   useEffect(() => {
     if (autoFocus) {

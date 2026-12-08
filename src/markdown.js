@@ -6,6 +6,7 @@
 //   ![](a.png) ![](b.png)                   -> several images in one paragraph = side-by-side row
 //   ![](a.png)<!--ln:crop=x,y,w,h-->        -> non-destructive crop (fractions of the original)
 //   - [ ] / - [x]                            -> to-dos
+//   [[file.pdf]] / ![[file.pdf]]             -> file chip / chip with the PDF previewed below it
 //   > [!toggle]- Title / > content           -> toggle block (an Obsidian foldable callout; + = open)
 
 import MarkdownIt from 'markdown-it';
@@ -126,8 +127,8 @@ const resolveAttachment = (target, ctx) => {
   if (t.includes('/') && ctx.files.includes(t)) return t;
   return resolveFile(t, ctx.files) || t;
 };
-const fileChipHtml = (src, label) =>
-  `<a data-ln-file="${esc(src)}"${label ? ` data-label="${esc(label)}"` : ''}>${esc(label || basename(src))}</a>`;
+const fileChipHtml = (src, label, embed) =>
+  `<a data-ln-file="${esc(src)}"${label ? ` data-label="${esc(label)}"` : ''}${embed ? ' data-embed="1"' : ''}>${esc(label || basename(src))}</a>`;
 
 function preprocess(s, ctx) {
   // Obsidian embeds: ![[image.png|300]] -> standard image; ![[clip.mp4]] -> player;
@@ -140,7 +141,7 @@ function preprocess(s, ctx) {
       return `![${opt ? `|${opt}` : ''}](${encodeMdPath(`/${file}`)})`;
     }
     if (kind === 'video' || kind === 'audio') return `<span data-ln-media="${kind}" data-src="${esc(resolveAttachment(target, ctx))}"></span>`;
-    if (isFileTarget(target)) return fileChipHtml(resolveAttachment(target, ctx), opt);
+    if (isFileTarget(target)) return fileChipHtml(resolveAttachment(target, ctx), opt, true);
     return linkHtml(target, anchor, opt, true, ctx);
   });
   // Crop comments travel inside the alt text until the image renderer picks them up.
@@ -349,8 +350,8 @@ function serializeInlineNode(n, ctx) {
     case 'hardBreak':
       return ctx.inTable ? '<br>' : '  \n';
     case 'fileAttachment': {
-      const { src, name } = n.attrs;
-      return `[[${src}${name && name !== basename(src) ? `|${name}` : ''}]]`;
+      const { src, name, preview } = n.attrs;
+      return `${preview ? '!' : ''}[[${src}${name && name !== basename(src) ? `|${name}` : ''}]]`;
     }
     case 'pageLink': {
       const { path, target, anchor, label, embed } = n.attrs;

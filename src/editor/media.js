@@ -82,6 +82,12 @@ export const MediaBlock = Node.create({
   },
 });
 
+const isPdf = (src) => /\.pdf$/i.test(src || '');
+const PREVIEW_H_KEY = 'local-notes:pdf-preview-height';
+
+// A link to an attached file, shown as a chip. PDFs get a button to preview them right in the page
+// (saved as Obsidian's ![[file.pdf]] embed, which Obsidian also shows inline; plain [[file.pdf]]
+// stays a chip).
 export const FileAttachment = Node.create({
   name: 'fileAttachment',
   group: 'inline',
@@ -90,14 +96,18 @@ export const FileAttachment = Node.create({
   selectable: true,
 
   addAttributes() {
-    return { src: { default: '' }, name: { default: null } };
+    return { src: { default: '' }, name: { default: null }, preview: { default: false } };
   },
 
   parseHTML() {
     return [
       {
         tag: 'a[data-ln-file]',
-        getAttrs: (el) => ({ src: el.getAttribute('data-ln-file') || '', name: el.getAttribute('data-label') || null }),
+        getAttrs: (el) => ({
+          src: el.getAttribute('data-ln-file') || '',
+          name: el.getAttribute('data-label') || null,
+          preview: el.getAttribute('data-embed') === '1' && isPdf(el.getAttribute('data-ln-file')),
+        }),
       },
     ];
   },
@@ -109,6 +119,7 @@ export const FileAttachment = Node.create({
       {
         'data-ln-file': node.attrs.src,
         ...(node.attrs.name ? { 'data-label': node.attrs.name } : {}),
+        ...(node.attrs.preview ? { 'data-embed': '1' } : {}),
         class: 'file-chip',
         href: fileUrl(node.attrs.src),
         target: '_blank',
@@ -118,6 +129,97 @@ export const FileAttachment = Node.create({
       ['span', { class: 'file-chip-icon' }, '📎'],
       ['span', { class: 'file-chip-name' }, label],
     ];
+  },
+
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      let current = node;
+      const dom = document.createElement('span');
+      dom.className = 'file-attachment';
+      const chip = document.createElement('a');
+      chip.className = 'file-chip';
+      chip.target = '_blank';
+      chip.rel = 'noopener';
+      const icon = document.createElement('span');
+      icon.className = 'file-chip-icon';
+      icon.textContent = '📎';
+      const name = document.createElement('span');
+      name.className = 'file-chip-name';
+      chip.append(icon, name);
+      dom.append(chip);
+
+      let btn = null;
+      let frameBox = null;
+      if (isPdf(node.attrs.src)) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'file-chip-preview';
+        btn.contentEditable = 'false';
+        btn.innerHTML =
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const pos = getPos();
+          if (typeof pos !== 'number') return;
+          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, { ...current.attrs, preview: !current.attrs.preview }));
+        });
+        dom.append(btn);
+      }
+
+      const sync = () => {
+        const { src, name: label, preview } = current.attrs;
+        chip.href = fileUrl(src);
+        chip.title = `${src}\nClick to open`;
+        name.textContent = label || basename(src);
+        if (!btn) return;
+        btn.title = preview ? 'Hide preview' : 'Preview PDF';
+        btn.setAttribute('aria-pressed', String(!!preview));
+        dom.classList.toggle('previewing', !!preview);
+        if (preview && !frameBox) {
+          // A resizable box (drag its bottom-right corner) with the browser's own PDF viewer in it.
+          frameBox = document.createElement('span');
+          frameBox.className = 'pdf-preview';
+          frameBox.contentEditable = 'false';
+          const h = Number(localStorage.getItem(PREVIEW_H_KEY));
+          if (h >= 160) frameBox.style.height = `${h}px`;
+          const frame = document.createElement('iframe');
+          frame.src = `${fileUrl(src)}#view=FitH`;
+          frame.title = label || basename(src);
+          frameBox.append(frame);
+          new ResizeObserver(() => {
+            if (frameBox.offsetHeight >= 160) {
+              try {
+                localStorage.setItem(PREVIEW_H_KEY, String(frameBox.offsetHeight));
+              } catch {}
+            }
+          }).observe(frameBox);
+          dom.append(frameBox);
+        } else if (!preview && frameBox) {
+          frameBox.remove();
+          frameBox = null;
+        }
+      };
+      sync();
+
+      return {
+        dom,
+        update: (n) => {
+          if (n.type !== current.type) return false;
+          const srcChanged = n.attrs.src !== current.attrs.src;
+          current = n;
+          if (srcChanged && frameBox) {
+            frameBox.remove();
+            frameBox = null;
+          }
+          sync();
+          return true;
+        },
+        ignoreMutation: () => true,
+        stopEvent: (e) => !!(btn && btn.contains(e.target)) || !!(frameBox && frameBox.contains(e.target)),
+      };
+    };
   },
 
   renderText({ node }) {

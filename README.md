@@ -10,7 +10,7 @@ Your notes are plain Markdown files in a folder you choose — an
 - 📁 **Pages and folders** — a sidebar that mirrors your vault on disk; nested sub-pages
 - 🔗 **Page links** — type `@` or `[[` to link pages; renames update links everywhere
 - 🖼️ **Images done right** — paste or drop, place side by side, resize and crop in place (non-destructive)
-- 🎬 **Media and files** — video and audio play inline; PDFs and other files attach as clickable chips
+- 🎬 **Media and files** — video and audio play inline; PDFs and other files attach as clickable chips, and PDFs can be previewed right in the page
 - 📊 **Tables** — add, delete and drag rows/columns; resize columns
 - 💻 **Built-in terminal** (desktop app) — a shell in your vault that knows which page you opened it from; one click starts Claude Code with that context
 - 🔄 **Works alongside Obsidian** — edits made in either app show up in the other
@@ -265,6 +265,10 @@ The toolbar's **Upload media** button (📎), pasting, or dragging files in all 
 - **Video and audio** (mp4, mov, webm, mp3, wav, m4a, …) play inline, with a *Remove* button.
 - **Other files** (PDFs, documents, spreadsheets, zips, …) appear as a 📎 chip; click it to open the
   file (a browser tab, or its default app in the desktop app).
+- **PDF preview:** a PDF's chip has an 👁 button that shows the PDF right in the page, in a mini
+  viewer you can scroll, zoom and resize (drag its bottom-right corner). Click it again to hide it.
+  A previewed PDF is saved as `![[file.pdf]]` (Obsidian shows that inline too), a plain one as
+  `[[file.pdf]]`.
 
 Files are saved in the vault's `attachments/` folder.
 
