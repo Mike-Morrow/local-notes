@@ -24,6 +24,7 @@ const NOTE_W = 600;
 const NOTE_H = 372; // ≈ a 400px-tall window minus the title bar
 const isNoteSize = () => !!window.localNotesNative?.setOnTop && (window.innerWidth < NOTE_W || window.innerHeight < NOTE_H);
 const SecretsPanel = lazy(() => import('./components/SecretsPanel.jsx'));
+const InboxSettings = lazy(() => import('./components/InboxSettings.jsx'));
 const PageHistory = lazy(() => import('./components/PageHistory.jsx'));
 const TerminalPanel = lazy(() => import('./components/TerminalPanel.jsx'));
 import { applyAppearance, getAppearance, nextMode, subscribe as onAppearance } from './theme.js';
@@ -170,6 +171,15 @@ export default function App() {
   // Page history panel: { body } holds the page as it is now, to compare versions against.
   const [historyPanel, setHistoryPanel] = useState(null);
   const [secretsOpen, setSecretsOpen] = useState(false);
+  // Email inbox (desktop app): its settings dialog, and its status for the sidebar's "needs attention" notice.
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxStatus, setInboxStatus] = useState(null);
+  useEffect(() => {
+    const inbox = window.localNotesNative?.inbox;
+    if (!inbox) return;
+    inbox.get().then((d) => setInboxStatus(d.status)).catch(() => {});
+    return inbox.onStatus(setInboxStatus);
+  }, []);
   const openHistory = async () => {
     if (!page || !editorRef.current) return;
     try {
@@ -667,6 +677,7 @@ export default function App() {
     if (action === 'new-page') createPage(null, { folder: contextFolder() });
     else if (action === 'page-history') openHistory();
     else if (action === 'secrets') setSecretsOpen(true);
+    else if (action === 'email-inbox' && window.localNotesNative?.inbox) setInboxOpen(true);
     else if (action === 'toggle-sidebar') toggleSidebar();
     else if (action === 'toggle-lists') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'toggle-lists' } }));
     else if (action === 'new-folder') {
@@ -687,6 +698,12 @@ export default function App() {
   // Lets the desktop app save open pages before it quits.
   useEffect(() => {
     window.__flushNotes = () => editorRef.current?.flush();
+    // Email inbox: if its page is open here, the editor adds new entries itself (no "changed
+    // elsewhere" clash, cursor stays put). Resolves false if this window can't take them.
+    window.__inboxAppend = async (root, rel, md, atTop) => {
+      if (!root || bridge.vaultPath !== root || pageRef.current?.path !== rel || !editorRef.current?.appendMarkdown) return false;
+      return editorRef.current.appendMarkdown(md, atTop);
+    };
   }, []);
 
   // Keep the browser tab's title in sync, so tabs are easy to tell apart.
@@ -698,6 +715,16 @@ export default function App() {
   // ---- render ----
   if (vault === undefined) return <div className="loading" />;
   if (!vault) return <VaultPicker onOpened={reloadFresh} />;
+
+  async function openVaultPath(path) {
+    await flushSoon();
+    try {
+      await api.openVault(path);
+      reloadFresh();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
 
   const folderRoute = isFolderRoute(route) ? folderOfRoute(route) : null;
   const crumbPath = page?.path || folderRoute;
@@ -721,15 +748,12 @@ export default function App() {
         onSecrets={window.localNotesNative?.secrets ? () => setSecretsOpen(true) : null}
         pins={tree?.pins || []}
         onSetPins={setPins}
-        onOpenVault={async (path) => {
-          await flushSoon();
-          try {
-            await api.openVault(path);
-            reloadFresh();
-          } catch (e) {
-            showError(e.message);
-          }
-        }}
+        onOpenVault={openVaultPath}
+        notice={
+          inboxStatus?.attention
+            ? { label: 'Email inbox needs attention', title: inboxStatus.message, onClick: () => setInboxOpen(true) }
+            : null
+        }
       />
       {sidebarOpen && (
         <div
@@ -920,6 +944,23 @@ export default function App() {
               }}
               onClose={() => setSecretsOpen(false)}
               onError={showError}
+            />
+          </Suspense>
+        )}
+        {inboxOpen && (
+          <Suspense fallback={null}>
+            <InboxSettings
+              currentVault={vault?.path || null}
+              onOpenPage={(p) => {
+                setInboxOpen(false);
+                loadTree?.();
+                navigate(p);
+              }}
+              onOpenVault={(p) => {
+                setInboxOpen(false);
+                openVaultPath(p);
+              }}
+              onClose={() => setInboxOpen(false)}
             />
           </Suspense>
         )}

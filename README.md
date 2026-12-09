@@ -242,6 +242,30 @@ Keep passwords, API keys and recovery codes in a page without leaving them reada
 - Converting text that's already in a page encrypts it from then on, but earlier copies of that
   page in page history (and in any backups) still contain the plain text.
 
+### Email inbox (desktop app, Fastmail)
+
+Email an idea from your phone and it lands in a page here: every email sent to a Fastmail address you
+choose is added to one page (default **Running Inbox**), newest at the bottom (or top).
+
+- **Set up:** View → **Email Inbox…**. Paste a Fastmail API token (Fastmail → Settings → Privacy &
+  Security → API tokens, with **Mail** access), enter the address to collect from and the address(es)
+  you send from, pick the vault and page, then **Turn on**. The token is kept in your Mac's Keychain.
+- **Capture:** send an email to that address from Mail, the Fastmail app, the Share sheet, or Siri
+  ("email Local Notes …"). The subject and time become a heading; quoted replies, signatures and
+  "Sent from my iPhone" are dropped.
+- **Nothing is lost while your Mac is off:** Fastmail keeps the emails; the app collects them when it
+  opens, and instantly while it's running. Each one is then moved to an **Imported to Local Notes**
+  folder (or just marked read), so nothing is added twice.
+- **Only your mail:** emails from other senders, or that Fastmail can't confirm came from you, are
+  skipped and listed under *Recently skipped*.
+- **When something goes wrong** it says so plainly: offline or Fastmail busy → it retries on its own;
+  token expired or revoked → **Email inbox needs attention** appears in the sidebar (and a
+  notification), and the emails wait in Fastmail until you paste a new token; vault folder missing →
+  emails wait until it's back.
+- Rename or move the page and new notes follow it; delete it and it's made again. If you're typing in
+  the page when an email arrives, it's added without interrupting you.
+- Attachments aren't copied yet: the entry lists them, and they stay in the email.
+
 ### Page history
 
 The app keeps a history of your pages, so you can see or bring back earlier versions.

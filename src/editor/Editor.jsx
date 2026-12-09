@@ -40,6 +40,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   const wrapRef = useRef(null);
   const base = useRef(page.version || null); // version of the file this editor started from
   const conflict = useRef(false); // saving paused until the user resolves a conflict
+  const saveFailed = useRef(false);
 
   const ctx = () => makeCtx(pathRef.current, bridge.pages, bridge.files);
   const initialHtml = useMemo(() => markdownToHtml(page.body, ctx()), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,10 +63,12 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
         if (r?.version) base.current = r.version;
         lastSaved.current = md;
         conflict.current = false;
+        saveFailed.current = false;
         onStatus?.('saved');
       })
       .catch((e) => {
         dirty.current = true;
+        saveFailed.current = true;
         if (e.status === 409) {
           // Changed in another tab or app since we loaded it: don't overwrite, ask.
           conflict.current = true;
@@ -264,6 +267,21 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       const ed = editorRef.current;
       if (!ed) return;
       ed.chain().setContent(markdownToHtml(md, ctx()), true).focus('start').run();
+    },
+    // Email inbox: add entries to the open page without disturbing the cursor, then save at once.
+    // Resolves true only once they're safely in the file.
+    appendMarkdown: async (md, atTop = false) => {
+      const ed = editorRef.current;
+      if (!ed || ed.isDestroyed || conflict.current) return false;
+      const html = markdownToHtml(md, ctx());
+      const doc = ed.state.doc;
+      const empty = !doc.textContent.trim() && doc.childCount <= 1 && !doc.firstChild?.isAtom;
+      if (empty) ed.chain().setContent(html, true).run();
+      else if (atTop) ed.chain().insertContentAt(0, `${html}<hr>`, { updateSelection: false }).run();
+      else ed.chain().insertContentAt(doc.content.size, `<hr>${html}`, { updateSelection: false }).run();
+      dirty.current = true;
+      await flush();
+      return !saveFailed.current && !conflict.current;
     },
     // Clicking below the content starts a fresh empty block, like Notion.
     focusEnd: () => focusEndRef.current?.(),

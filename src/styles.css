@@ -954,3 +954,55 @@ body.resizing-terminal .terminal-host { pointer-events: none; }
 .secrets-page { font-size: 12px; color: var(--muted); padding: 0; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
 .secrets-page:hover { color: var(--text); }
 .secrets-value { margin: 6px 0 0; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; background: var(--block-bg); border-radius: 6px; padding: 6px 8px; user-select: text; }
+
+/* ---------- email inbox settings ---------- */
+.sidebar-notice { color: #c4610a; }
+.sidebar-notice:hover { color: #a85208; }
+.inbox-settings { width: 640px; }
+.inbox-intro { margin: 4px 0 16px; font-size: 13.5px; line-height: 1.5; }
+.inbox-status {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; margin-bottom: 16px;
+  border: 1px solid var(--border); background: var(--block-bg); font-size: 13px;
+}
+.inbox-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--ghost); }
+.inbox-status.good .inbox-dot { background: #2f9e5b; }
+.inbox-status.warn .inbox-dot { background: #d99a1c; }
+.inbox-status.bad { border-color: rgba(235, 87, 87, 0.45); background: rgba(235, 87, 87, 0.07); }
+.inbox-status.bad .inbox-dot { background: var(--danger); }
+.inbox-status-text { flex: 1; min-width: 0; line-height: 1.45; }
+.inbox-status-meta { color: var(--faint); font-size: 12px; margin-top: 2px; }
+.inbox-status-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.inbox-section { padding: 14px 0; border-top: 1px solid var(--border); }
+.inbox-section h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text); }
+.inbox-row { display: flex; align-items: center; gap: 8px; }
+.inbox-connected { color: #2f9e5b; font-size: 13.5px; }
+.inbox-input {
+  padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text);
+  font-size: 13.5px; outline: none; width: 100%; font-family: inherit;
+}
+.inbox-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.inbox-input.grow { flex: 1; }
+.inbox-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; font-size: 12.5px; color: var(--muted); }
+.inbox-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.inbox-help { display: block; margin: 6px 0 0; font-size: 12px; color: var(--faint); line-height: 1.45; }
+.inbox-msg { font-size: 12.5px; margin: 8px 0 0; }
+.inbox-msg.good { color: #2f9e5b; }
+.inbox-msg.bad { color: var(--danger); }
+.inbox-footer .inbox-msg { margin: 0; }
+.inbox-chips {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--bg);
+}
+.inbox-chips:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.inbox-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 5px; background: var(--active);
+  color: var(--text); font-size: 13px;
+}
+.inbox-chip button { width: 18px; height: 18px; border-radius: 4px; color: var(--muted); line-height: 1; }
+.inbox-chip button:hover { background: var(--hover); color: var(--text); }
+.inbox-chip-input { flex: 1; min-width: 140px; border: 0; outline: none; background: transparent; color: var(--text); font-size: 13.5px; padding: 3px 4px; }
+.inbox-seg { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--block-bg); border: 1px solid var(--border); align-self: flex-start; }
+.inbox-seg button { padding: 5px 10px; border-radius: 5px; font-size: 13px; color: var(--muted); }
+.inbox-seg button.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.inbox-skipped { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--text); line-height: 1.6; }
+.inbox-skip-from { font-weight: 500; }
+.inbox-footer { display: flex; align-items: center; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }

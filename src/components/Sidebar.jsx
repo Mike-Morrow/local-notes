@@ -152,6 +152,7 @@ export default function Sidebar({
   onSwitchVault,
   onSearch,
   onSecrets,
+  notice, // { label, title, onClick } — something needing the user's attention (e.g. the email inbox)
   pins = [], // pinned page paths, in order
   onSetPins, // (newOrder)
   onOpenVault, // (path) — switch to another vault
@@ -585,6 +586,15 @@ export default function Sidebar({
             <path d="M8 11V7a4 4 0 0 1 8 0v4" />
           </svg>
           <span>Secrets</span>
+        </button>
+      )}
+      {notice && (
+        <button className="sidebar-search sidebar-notice" onClick={notice.onClick} title={notice.title}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            <path d="M12 9v4M12 17h.01" />
+          </svg>
+          <span>{notice.label}</span>
         </button>
       )}
       <div className="sidebar-section">

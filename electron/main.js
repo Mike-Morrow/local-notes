@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/app.js';
 import { setupSecrets } from './secrets.js';
+import { setupInbox, stopInbox } from './inbox.js';
 import { killAllTerminals, setupTerminal, terminalCount } from './terminal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -272,6 +273,7 @@ function buildMenu() {
         { label: 'Toggle Formatting Toolbar', accelerator: 'Alt+CmdOrCtrl+F', click: () => send('toggle-toolbar') },
         { label: 'Page History…', accelerator: 'Shift+CmdOrCtrl+H', click: () => send('page-history') },
         { label: 'Secrets…', accelerator: 'Shift+CmdOrCtrl+K', click: () => send('secrets') },
+        { label: 'Email Inbox…', click: () => send('email-inbox') },
         { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
@@ -342,6 +344,7 @@ app.whenReady().then(async () => {
   baseUrl = `http://127.0.0.1:${server.port}`;
   setupTerminal({ getVault: () => server?.vault(), isAppUrl });
   setupSecrets({ isAppUrl });
+  await setupInbox({ isAppUrl, getVault: () => server?.vault() }).catch((e) => console.warn('[local-notes] email inbox not started:', e.message));
   buildMenu();
   createWindow();
   app.on('activate', () => {
@@ -360,6 +363,7 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   closing = true;
   killAllTerminals();
+  stopInbox();
   // Give open pages a moment to save, then stop the server.
   Promise.all(
     BrowserWindow.getAllWindows().map((w) => w.webContents.executeJavaScript('window.__flushNotes?.()', true).catch(() => {})),

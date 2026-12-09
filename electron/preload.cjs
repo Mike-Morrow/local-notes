@@ -24,6 +24,19 @@ contextBridge.exposeInMainWorld('localNotesNative', {
     lock: () => ipcRenderer.invoke('secret:lock'),
     status: () => ipcRenderer.invoke('secret:status'),
   },
+  // Email inbox: emails sent to a Fastmail address are appended to a page. Settings live in the app.
+  inbox: {
+    get: () => ipcRenderer.invoke('inbox:get'),
+    save: (patch) => ipcRenderer.invoke('inbox:save', patch),
+    setToken: (token) => ipcRenderer.invoke('inbox:set-token', token),
+    clearToken: () => ipcRenderer.invoke('inbox:clear-token'),
+    check: () => ipcRenderer.invoke('inbox:check'),
+    onStatus(callback) {
+      const handler = (_event, status) => callback(status);
+      ipcRenderer.on('inbox:status', handler);
+      return () => ipcRenderer.removeListener('inbox:status', handler);
+    },
+  },
   // Embedded terminal: a shell in the vault folder, run by the desktop app.
   terminal: {
     start: (opts) => ipcRenderer.invoke('term:start', opts),
