@@ -23,6 +23,7 @@ const I = {
   undo: svg(<><path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" /></>),
   redo: svg(<><path d="M21 7v6h-6" /><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7" /></>),
   code: svg(<><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></>),
+  comment: svg(<><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M13 9v6M10 12h6" /></>),
   secret: svg(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>),
   link: svg(<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
   quote: svg(<><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 0-1 1.03V20c0 1 0 1 1 1z" /><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" /></>),
@@ -464,6 +465,13 @@ export default function Toolbar({ editor, onError }) {
         {secretsAvailable && (
           <Btn icon={I.secret} label="Secret (encrypted; select text first to turn it into one)" text="Secret" shortcut={`${MOD}${SHIFT}L`} onClick={openNewSecret} />
         )}
+        <Btn
+          icon={I.comment}
+          label="Add a comment on the highlighted text"
+          text="Comment"
+          shortcut={`${MOD}${SHIFT}M`}
+          onClick={() => window.dispatchEvent(new CustomEvent('ln-comment-new'))}
+        />
       </Group>
       <Group label="Copy">
         <CopyBtn icon={I.copyMd} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />

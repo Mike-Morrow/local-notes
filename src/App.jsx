@@ -80,6 +80,14 @@ export default function App() {
     setTermOpen(true);
     setTermRequest({ n: Date.now(), ctx });
   };
+  // "Bigger job? Open Claude Code" from the AI edit box: open the terminal if it isn't already.
+  const toggleTerminalRef = useRef(toggleTerminal);
+  toggleTerminalRef.current = toggleTerminal;
+  useEffect(() => {
+    const open = () => !termOpenRef.current && toggleTerminalRef.current();
+    window.addEventListener('ln-open-terminal', open);
+    return () => window.removeEventListener('ln-open-terminal', open);
+  }, []);
 
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -113,6 +121,24 @@ export default function App() {
       return !o;
     });
   }, []);
+  // Comments beside the page: shown or hidden (remembered), and how many are open on this page.
+  const [commentsOn, setCommentsOn] = useState(() => {
+    try {
+      return localStorage.getItem('local-notes:comments') !== 'hidden';
+    } catch {
+      return true;
+    }
+  });
+  const showComments = useCallback((on) => {
+    setCommentsOn((o) => {
+      const next = typeof on === 'boolean' ? on : !o;
+      try {
+        localStorage.setItem('local-notes:comments', next ? 'shown' : 'hidden');
+      } catch {}
+      return next;
+    });
+  }, []);
+  const showCommentsOn = useCallback(() => showComments(true), [showComments]);
   // Sidebar width: drag its right edge. Hiding the sidebar (or double-clicking the edge) puts it back to the default.
   const [sidebarW, setSidebarW] = useState(() => {
     const w = Number(localStorage.getItem(SIDEBAR_W_KEY));
@@ -407,6 +433,7 @@ export default function App() {
         const after = routeRef.current;
         if (after && ev.deleted.some((d) => (d.prefix ? after.startsWith(d.path) : after === d.path))) deleted = true;
         if (cur && !isFolderRoute(cur) && ev.paths.some((p) => p === cur || p === routeRef.current)) pageChanged = true;
+        for (const p of ev.comments || []) window.dispatchEvent(new CustomEvent('ln-comments-changed', { detail: { path: p } }));
       }
       if (treeChanged || pageChanged || deleted) await loadTree().catch(() => {});
       if (deleted) {
@@ -568,6 +595,21 @@ export default function App() {
     clearTimeout(showError.t);
     showError.t = setTimeout(() => setToast(null), 8000);
   };
+  // Other parts of the app (e.g. comments) can offer an Undo the same way.
+  bridge.undoToast = (msg, fn) => {
+    setToast({
+      msg,
+      action: {
+        label: 'Undo',
+        fn: () => {
+          setToast(null);
+          fn();
+        },
+      },
+    });
+    clearTimeout(showError.t);
+    showError.t = setTimeout(() => setToast(null), 8000);
+  };
   const undoDelete = async () => {
     const u = undoRef.current;
     if (!u) return;
@@ -667,6 +709,19 @@ export default function App() {
   };
   const menuRef = useRef(null);
   menuRef.current = (action) => {
+    if (action && typeof action === 'object' && action.type === 'ai-edit') {
+      // Right-click → Edit with AI…: only for highlighted text in the page itself.
+      const at = action.x != null ? document.elementFromPoint(action.x, action.y) : null;
+      if (at?.closest?.('.ProseMirror') || document.activeElement?.closest?.('.ProseMirror')) window.dispatchEvent(new CustomEvent('ln-ai-edit'));
+      else showError('Edit with AI works on highlighted text in the page.');
+      return;
+    }
+    if (action && typeof action === 'object' && action.type === 'comment') {
+      const at = action.x != null ? document.elementFromPoint(action.x, action.y) : null;
+      if (at?.closest?.('.ProseMirror') || document.activeElement?.closest?.('.ProseMirror')) window.dispatchEvent(new CustomEvent('ln-comment-new'));
+      else showError('Comments work on highlighted text in the page.');
+      return;
+    }
     if (action && typeof action === 'object' && action.type === 'replace-word') {
       // Spelling suggestion picked from the right-click menu.
       const inEditor = document.activeElement?.closest?.('.ProseMirror');
@@ -823,6 +878,20 @@ export default function App() {
             </button>
           )}
           {page && (
+            <button
+              className={`topbar-icon cmt-toggle${commentsOn ? ' active' : ''}`}
+              onClick={() => showComments()}
+              title={`${commentsOn ? 'Hide' : 'Show'} comments. To add one, highlight text and right-click → Comment (${/Mac|iPhone|iPad/.test(navigator.platform) ? '⇧⌘M' : 'Ctrl+Shift+M'})`}
+              aria-label={commentsOn ? 'Hide comments' : 'Show comments'}
+              aria-pressed={commentsOn}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+                {!commentsOn && <path d="M4 4l16 16" />}
+              </svg>
+            </button>
+          )}
+          {page && (
             <button className="topbar-icon" onClick={openHistory} title="Page history" aria-label="Page history">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -890,6 +959,8 @@ export default function App() {
                 onConflict={() => setConflict(true)}
                 onNavigate={(p) => navigate(p)}
                 toolbarSlot={toolbarSlot}
+                commentsOn={commentsOn}
+                onShowComments={showCommentsOn}
               />
               <div
                 className="page-tail"

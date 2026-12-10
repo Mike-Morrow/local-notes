@@ -5,11 +5,31 @@
 // on — the page is fixed for the life of the session (it changes only when the terminal is
 // opened again from a different page, which starts a fresh session).
 
-import { ipcMain } from 'electron';
+import { app, ipcMain } from 'electron';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import pty from 'node-pty';
+import { fileURLToPath } from 'node:url';
+
+// `notes-comment` for the terminal: a small script run with the app's own runtime, so it works
+// whether or not Node is installed. Written to <userData>/bin at startup.
+let cliBin = null;
+function installCli() {
+  try {
+    const dir = path.join(app.getPath('userData'), 'bin');
+    fs.mkdirSync(dir, { recursive: true });
+    const script = path.join(dir, 'notes-comment.cjs');
+    fs.writeFileSync(script, fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'notes-comment.cjs'), 'utf8'));
+    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    const wrapper = path.join(dir, 'notes-comment');
+    fs.writeFileSync(wrapper, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${q(process.execPath)} ${q(script)} "$@"\n`, { mode: 0o755 });
+    fs.chmodSync(wrapper, 0o755);
+    cliBin = dir;
+  } catch (e) {
+    console.warn('[local-notes] notes-comment unavailable:', e.message);
+  }
+}
 
 const sessions = new Map(); // webContents.id -> { id, proc }
 let nextId = 1;
@@ -28,6 +48,10 @@ function contextPrompt({ vault, file, kind, title }) {
     'Each page starts with YAML front matter (id, created, updated) that the app manages: keep it intact.',
     'A folder\'s own note is Folder/Folder.md. Images and files live in attachments/. Links between pages are [[Page Title]].',
     'The app picks up changes to the files automatically.',
+    'To leave comments on a page (e.g. when asked to review it or comment on it), do not edit the page: run',
+    '`notes-comment add "<page.md>" --quote "<short phrase copied exactly from the page>" --text "<comment>"`, one comment per command.',
+    'Comments appear beside the page in the app. `notes-comment list "<page.md>"` shows existing comments (the user\'s too, with replies and ids);',
+    '`notes-comment reply <id> --text "…"` replies to one and `notes-comment resolve <id>` resolves one. `notes-comment --help` has details.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -67,7 +91,8 @@ function kill(wcId) {
   if (pids.length) setTimeout(() => signalAll('SIGKILL'), 1500).unref?.();
 }
 
-export function setupTerminal({ getVault, isAppUrl }) {
+export function setupTerminal({ getVault, isAppUrl, getBaseUrl }) {
+  installCli();
   const fromApp = (e) => isAppUrl(e.senderFrame?.url || e.sender.getURL());
 
   // Start (or restart) this window's terminal for a page. `target` is vault-relative.
@@ -96,6 +121,8 @@ export function setupTerminal({ getVault, isAppUrl }) {
       LOCAL_NOTES_VAULT: root,
       LOCAL_NOTES_FILE: pageKind === 'none' ? '' : file,
       LOCAL_NOTES_PAGE: pageKind === 'none' ? '' : path.relative(root, file),
+      LOCAL_NOTES_URL: getBaseUrl?.() || '',
+      ...(cliBin ? { PATH: `${cliBin}:${env.PATH || '/usr/bin:/bin'}` } : {}),
       LOCAL_NOTES_CONTEXT: contextPrompt({ vault: root, file, kind: pageKind, title: String(title || '') }),
     });
 

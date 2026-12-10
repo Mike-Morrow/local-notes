@@ -37,6 +37,12 @@ contextBridge.exposeInMainWorld('localNotesNative', {
       return () => ipcRenderer.removeListener('inbox:status', handler);
     },
   },
+  // "Edit with AI" for highlighted text: one instruction in, the edited text back (nothing is changed
+  // here; the page applies it after a preview). Resolves to { ok, text } or { ok: false, error, cancelled }.
+  ai: {
+    edit: (id, req) => ipcRenderer.invoke('ai:edit', id, req),
+    cancel: (id) => ipcRenderer.invoke('ai:cancel', id),
+  },
   // Embedded terminal: a shell in the vault folder, run by the desktop app.
   terminal: {
     start: (opts) => ipcRenderer.invoke('term:start', opts),

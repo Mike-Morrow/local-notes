@@ -25,11 +25,15 @@ import { FileAttachment, MediaBlock } from './media.js';
 import { Toggle, ToggleBody, ToggleSummary } from './toggle.js';
 import { Secret } from './secret.js';
 import SecretDialog from './SecretDialog.jsx';
+import AiEditBox from './AiEditBox.jsx';
+import { AiTarget } from './aiEdit.js';
+import { CommentMarks } from './comments.js';
+import CommentsRail from './CommentsRail.jsx';
 import { AtMention, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
 
-const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onNavigate, onConflict, toolbarSlot }, ref) {
+const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onNavigate, onConflict, toolbarSlot, commentsOn, onShowComments, onCommentCount }, ref) {
   const pathRef = useRef(page.path);
   pathRef.current = page.path;
   const editorRef = useRef(null);
@@ -109,6 +113,8 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       MediaBlock,
       FileAttachment,
       Secret,
+      AiTarget,
+      CommentMarks,
       Toggle,
       ToggleSummary,
       ToggleBody,
@@ -177,7 +183,7 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     const wrap = wrapRef.current;
     const scroller = wrap?.closest('.scroller');
     if (!scroller) return;
-    const SKIP = 'textarea, input, button, a, select, .tc, .ig, .media-block, .conflict-banner, .tb-popover, .suggest-popup, .folder-view';
+    const SKIP = '.cmt-rail, textarea, input, button, a, select, .tc, .ig, .media-block, .conflict-banner, .tb-popover, .suggest-popup, .folder-view';
     const onDown = (e) => {
       const ed = editorRef.current;
       if (e.button !== 0 || e.detail > 1 || !ed || ed.isDestroyed) return;
@@ -400,6 +406,8 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
         <TableControls editor={editor} wrapRef={wrapRef} />
       </div>
       <SecretDialog editor={editor} />
+      <AiEditBox editor={editor} />
+      <CommentsRail editor={editor} path={page.path} visible={commentsOn} onShow={onShowComments} onCount={onCommentCount} />
     </>
   );
 });

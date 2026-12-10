@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/app.js';
 import { setupSecrets } from './secrets.js';
 import { setupInbox, stopInbox } from './inbox.js';
+import { cancelAllAi, setupAi } from './ai.js';
 import { killAllTerminals, setupTerminal, terminalCount } from './terminal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -167,6 +168,12 @@ function contextMenuTemplate(win, params) {
     sep();
   }
   const f = params.editFlags || {};
+  // Highlighted text in a page: a quick AI edit of just that text (the page decides if it applies).
+  if (params.isEditable && params.selectionText?.trim()) {
+    items.push({ label: 'Edit with AI…', click: () => wc.send('menu', { type: 'ai-edit', x: params.x, y: params.y }) });
+    items.push({ label: 'Comment', accelerator: 'Shift+CmdOrCtrl+M', click: () => wc.send('menu', { type: 'comment', x: params.x, y: params.y }) });
+    sep();
+  }
   if (params.isEditable) {
     items.push(
       { role: 'cut', enabled: !!f.canCut },
@@ -342,8 +349,9 @@ app.whenReady().then(async () => {
     return;
   }
   baseUrl = `http://127.0.0.1:${server.port}`;
-  setupTerminal({ getVault: () => server?.vault(), isAppUrl });
+  setupTerminal({ getVault: () => server?.vault(), isAppUrl, getBaseUrl: () => baseUrl });
   setupSecrets({ isAppUrl });
+  setupAi({ isAppUrl });
   await setupInbox({ isAppUrl, getVault: () => server?.vault() }).catch((e) => console.warn('[local-notes] email inbox not started:', e.message));
   buildMenu();
   createWindow();
@@ -364,6 +372,7 @@ app.on('before-quit', (e) => {
   closing = true;
   killAllTerminals();
   stopInbox();
+  cancelAllAi();
   // Give open pages a moment to save, then stop the server.
   Promise.all(
     BrowserWindow.getAllWindows().map((w) => w.webContents.executeJavaScript('window.__flushNotes?.()', true).catch(() => {})),

@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Vault, HttpError } from './vault.js';
 import { History } from './history.js';
+import { Comments } from './comments.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = path.join(os.homedir(), '.local-notes');
@@ -53,13 +54,13 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   function broadcast(msg) {
     changeSeq++;
     if (msg.type === 'change') {
-      changeLog.push({ seq: changeSeq, origin: null, paths: msg.paths, moves: [], deleted: [], tree: true });
+      changeLog.push({ seq: changeSeq, origin: null, paths: msg.paths, moves: [], deleted: [], comments: [], tree: true });
       if (changeLog.length > 500) changeLog.shift();
     }
   }
-  function notify(req, { paths = [], moves = [], deleted = [], tree = false }) {
+  function notify(req, { paths = [], moves = [], deleted = [], comments = [], tree = false }) {
     changeSeq++;
-    changeLog.push({ seq: changeSeq, origin: req.get('x-client-id') || null, paths: paths.filter(Boolean), moves, deleted, tree });
+    changeLog.push({ seq: changeSeq, origin: req.get('x-client-id') || null, paths: paths.filter(Boolean), moves, deleted, comments, tree });
     if (changeLog.length > 500) changeLog.shift();
   }
 
@@ -82,6 +83,7 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     });
     if (moved) console.log(`[local-notes] moved ${moved} page(s) inside their folders`);
     vault.history = new History(abs, { baseDir: path.join(CONFIG_DIR, 'history') });
+    vault.comments = new Comments(vault);
     vault.history.snapshot('Opened').catch((e) => console.warn('[local-notes] history snapshot failed:', e.message));
     config.lastVault = abs;
     config.recent = [abs, ...(config.recent || []).filter((p) => p !== abs)].slice(0, 8);
@@ -298,6 +300,29 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
       const r = await V().deleteFolder(req.query.path);
       notify(req, { deleted: [{ path: `${req.query.path}/`, prefix: true }], tree: true });
       res.json({ ok: true, ...r });
+    }),
+  );
+
+  // ---- comments (kept beside the page, not in it) ----
+  app.get('/api/comments', h(async (req, res) => res.json({ comments: await V().comments.list(String(req.query.path || '')) })));
+  app.post(
+    '/api/comments',
+    h(async (req, res) => {
+      const { path: rel, op, id, replyId, ...rest } = req.body || {};
+      const C = V().comments;
+      if (typeof rel !== 'string') throw new HttpError(400, 'No page given');
+      let result;
+      if (op === 'add') result = await C.add(rel, rest);
+      else if (op === 'reply') result = await C.reply(rel, String(id), rest);
+      else if (op === 'resolve' || op === 'unresolve') result = await C.resolve(rel, String(id), op === 'resolve');
+      else if (op === 'delete') result = await C.remove(rel, String(id), replyId ? String(replyId) : null);
+      else if (op === 'clear') result = await C.clear(rel, rest.which === 'resolved' ? 'resolved' : 'all');
+      else if (op === 'resolve-all') result = await C.resolveAll(rel);
+      else if (op === 'reanchor') result = await C.reanchor(rel, rest.anchors);
+      else if (op === 'restore') result = await C.restore(rel, { ...rest, id });
+      else throw new HttpError(400, 'Unknown comment action');
+      notify(req, { comments: [rel] });
+      res.json({ result, comments: await C.list(rel) });
     }),
   );
 

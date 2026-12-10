@@ -242,6 +242,37 @@ Keep passwords, API keys and recovery codes in a page without leaving them reada
 - Converting text that's already in a page encrypts it from then on, but earlier copies of that
   page in page history (and in any backups) still contain the plain text.
 
+### Edit with AI (desktop app)
+
+Highlight some text, right-click → **Edit with AI…**, type what should change ("fix typos", "make
+this a checklist") and press Enter. The change is made to that text straight
+away; ⌘Z (or page history) undoes it. For bigger changes or a conversation, use Claude Code in the
+terminal.
+
+- **Only the highlighted text can change.** Only that text is sent; the answer only ever replaces that
+  range; and if you edit the highlighted text while the AI is working, nothing is changed.
+- Secrets, images, files and page links are sent as placeholders (the AI never sees a secret's
+  value or a file path) and must come back untouched, or nothing is changed.
+- Uses Claude Code (Haiku) with your existing login, run with no tools, no MCP servers and no
+  CLAUDE.md, in an empty folder, so it can only reply with text.
+
+### Comments
+
+Comments sit beside the page, next to the text they're about (like Notion), and never go into the
+Markdown. They're stored in `.local-notes/comments/<page id>.json` inside the vault, so they travel
+with it and stay with a page when it's renamed or moved.
+
+- **Add one:** highlight text, then **Comment** in the toolbar, right-click → **Comment**, or ⇧⌘M. Click highlighted text to open
+  its comment and **reply**. Each comment can be **resolved** (✓) or deleted.
+- **Show / hide:** the speech-bubble button in the top bar.
+- **The ⋯ menu** above the comments shows resolved ones, resolves them all, or deletes them all.
+- **Claude Code:** in the terminal, ask it to review or comment on the page. It uses the
+  `notes-comment` command, which only adds comments and never edits the page itself. It can read
+  existing comments and replies (`notes-comment list`) and reply to or resolve them. Your replies
+  don't start Claude; it only sees them when you ask it to look again.
+- Comments follow their text as you edit. If the text is removed, the comment moves to "Text no
+  longer on the page" with its original quote.
+
 ### Email inbox (desktop app, Fastmail)
 
 Email an idea from your phone and it lands in a page here: every email sent to a Fastmail address you

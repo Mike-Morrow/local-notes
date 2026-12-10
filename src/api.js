@@ -43,6 +43,8 @@ export const api = {
   deleteFolder: (path) => req('DELETE', `/api/folder?path=${q(path)}`),
   renamePage: (path, title) => req('POST', '/api/page/rename', { path, title }),
   secrets: () => req('GET', '/api/secrets'),
+  comments: (path) => req('GET', `/api/comments?path=${q(path)}`),
+  commentOp: (path, op, data = {}) => req('POST', '/api/comments', { path, op, ...data }),
   pageHistory: (path) => req('GET', `/api/history?path=${q(path)}`),
   historyVersion: (v) => req('GET', `/api/history/version?v=${q(v)}`),
   snapshot: () => req('POST', '/api/history/snapshot', {}),
