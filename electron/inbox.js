@@ -14,6 +14,7 @@
 //  - a single odd email       → note it, skip it, carry on with the rest
 // An email is only marked imported after its text is safely in the page.
 
+import { isSecretBody } from '../server/secretNote.js';
 import { app, BrowserWindow, ipcMain, Notification, powerMonitor, safeStorage } from 'electron';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -373,6 +374,9 @@ async function appendEntries(root, entries) {
   const SEP = '\n\n---\n\n';
   const top = settings.order === 'top';
   const block = (top ? [...entries].reverse() : entries).join(SEP);
+  if (isSecretBody(splitFrontMatter(await fs.readFile(abs, 'utf8')).body)) {
+    throw new SetupError(`“${path.basename(rel, '.md')}” is a secret note, so email can't be added to it. Choose a different page in Email Inbox settings.`);
+  }
   if (!(await appendInOpenEditor(root, rel, block, top))) {
     const { fm, body } = splitFrontMatter(await fs.readFile(abs, 'utf8'));
     const existing = body.trim();

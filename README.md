@@ -154,8 +154,10 @@ open.
 | Delete | Click a page or folder in the sidebar to select it, then press **⌫** (or right-click → Delete). It moves to the vault's `.trash`; **Undo** in the notice, or **⌘Z**, puts it back |
 | Copy a page's markdown | Copy group, first button: copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
 | Copy a page's file path | Copy group, second button: copies the full path of the `.md` file on disk |
+| Find text in the open page | **⌘F** (Ctrl+F). Every match is highlighted; **Enter** / **⇧Enter** (or ⌘G / ⇧⌘G) step through them, **Esc** closes and leaves the match selected. To search every page, use **⌘P** |
 | Move the selection | **↑ / ↓** while a sidebar row is selected |
 | Pin a page to the top | Right-click → Pin to top. Drag pinned pages to reorder them; hover one to unpin |
+| Add one page to the bottom of another | **Drag** the page in the sidebar onto another page (it lights up with *Add to bottom*). Its text lands at the bottom under its title and an *Added …* date and time, and the dragged page moves to the trash. **Undo** in the notice takes it back out. Hovering a closed folder while dragging opens it. Secret notes and folder pages can't be dragged |
 
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
 (see [How your notes are stored](#how-your-notes-are-stored)).
@@ -224,23 +226,25 @@ version** or **Load the other version**.
 
 Everything saves automatically about half a second after you stop typing.
 
-### Secrets (desktop app)
+### Secret notes (desktop app)
 
-Keep passwords, API keys and recovery codes in a page without leaving them readable in the file.
+Keep passwords, API keys and recovery codes in a note whose text is encrypted.
 
-- **Add:** click the 🔒 toolbar button (⌘⇧L), give it a label, and paste the value (it can span
-  several lines). Select text first to turn that text into a secret.
-- In the page it shows as **🔒 Label ••••••**. Click 👁 to reveal it, or the copy button to copy it
-  (the clipboard clears itself after 30 seconds). Click the label to edit or delete it.
-- **Revealing, copying or editing asks for Touch ID** (or your Mac password), then stays unlocked
-  for 5 minutes.
-- **Secrets** in the sidebar (or View → Secrets…, ⌘⇧K) lists every secret in the vault with the
-  page it's on; reveal or copy from there, or **Lock now** to ask for Touch ID again.
-- **How it's stored:** the file contains only the label and an encrypted value
-  (`` `🔒 Label::v1:…` ``), so page history, sync, Obsidian and Claude Code never see the secret
-  itself. The key lives in your Mac's Keychain, so secrets unlock **only on this Mac**.
-- Converting text that's already in a page encrypts it from then on, but earlier copies of that
-  page in page history (and in any backups) still contain the plain text.
+- **New:** **New secret note** at the bottom of the sidebar (or File → New Secret Note, ⇧⌘L).
+  Turn an existing page into one, or back, by right-clicking it in the sidebar.
+- **Opening one asks for Touch ID** (or your Mac password), then it stays unlocked for 5 minutes.
+  It locks again after 5 minutes without typing or clicking, or with the 🔒 button in the top bar.
+  Unlocked, it's a normal page: write anything.
+- In the sidebar a secret note has a small 🔒 after its name.
+- **Show / hide:** View → Show / Hide Secret Notes (⇧⌘K) hides them from the sidebar, pins, search
+  and page-link suggestions. They stay where they are, just out of sight.
+- **How it's stored:** the title (file name) stays readable; the text is encrypted, so page
+  history, sync, Obsidian and Claude Code only see `🔒 Secret note (encrypted by Local Notes)`
+  and ciphertext. The key lives in your Mac's Keychain, so secret notes open **only on this Mac**.
+- **Making a page secret** deletes its comments and removes its readable versions from page
+  history (backups made outside the app still have them). Search only matches its title.
+- Secret notes have no comments, no Edit with AI, and files can't be added to them (attachments
+  aren't encrypted).
 
 ### Edit with AI (desktop app)
 
@@ -251,8 +255,8 @@ terminal.
 
 - **Only the highlighted text can change.** Only that text is sent; the answer only ever replaces that
   range; and if you edit the highlighted text while the AI is working, nothing is changed.
-- Secrets, images, files and page links are sent as placeholders (the AI never sees a secret's
-  value or a file path) and must come back untouched, or nothing is changed.
+- Images, files and page links are sent as placeholders (the AI never sees a file path) and must
+  come back untouched, or nothing is changed.
 - Uses Claude Code (Haiku) with your existing login, run with no tools, no MCP servers and no
   CLAUDE.md, in an empty folder, so it can only reply with text.
 
@@ -312,6 +316,23 @@ The app keeps a history of your pages, so you can see or bring back earlier vers
 - **Where it's kept:** a git repository in `~/.local-notes/history/`, *outside* your vault — the
   vault folder is left exactly as it is, and a vault that's already a git repo isn't affected.
   Only pages (`.md` files) are tracked, not attachments, so it stays small.
+
+### Backups
+
+Page history is for undoing your own changes, not a backup: it lives on the same Mac as your notes.
+Local Notes doesn't make backups itself, because a vault is just a folder of Markdown files and
+your usual backup tool already handles it better (copies kept off the Mac, schedules, encryption).
+
+- **Time Machine**, or any backup of your whole home folder, covers both your notes and their page
+  history. Nothing else to do.
+- **Tools that copy only the vault folder** (iCloud Drive, Dropbox, a git remote of the vault…)
+  save your notes but **not** their history, which lives in `~/.local-notes/history/`. If the Mac is
+  lost, the notes are safe and only the earlier versions are gone. To keep those too, also back up
+  `~/.local-notes/`.
+- Don't move or sync the history folder *into* a synced folder like iCloud Drive or Dropbox. Sync
+  services handle git's many small files badly and can corrupt the repository.
+- Deleted pages sit in the vault's `.trash` folder, and removed images in `.trash/attachments` for
+  7 days, so a backup of the vault folder includes them.
 
 To **select text**, you can start dragging from the empty space beside, above or below it — the
 selection snaps to the nearest line.

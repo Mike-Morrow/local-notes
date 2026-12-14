@@ -47,6 +47,12 @@ const Icon = {
       <path d="M11 4h10M11 8h7M11 12h4" />
     </svg>
   ),
+  lock: (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  ),
   page: (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
@@ -149,9 +155,10 @@ export default function Sidebar({
   onDeleteFolder, // (path)
   onAddSubpage, // (pagePath)
   onDeletePage, // (pagePath)
+  onAppendPage, // (fromPath, intoPath) — page dragged onto another page
   onSwitchVault,
   onSearch,
-  onSecrets,
+  secretNotes, // { onNew, onMakeSecret, onMakeRegular } (null when unavailable)
   notice, // { label, title, onClick } — something needing the user's attention (e.g. the email inbox)
   pins = [], // pinned page paths, in order
   onSetPins, // (newOrder)
@@ -170,6 +177,12 @@ export default function Sidebar({
     } catch {}
   };
   const sortedNodes = useMemo(() => sortTree(nodes, sort), [nodes, sort]);
+  const secretByPath = useMemo(() => {
+    const out = new Set();
+    const walk = (list) => list.forEach((n) => (n.secret && out.add(n.path), n.children && walk(n.children)));
+    walk(nodes);
+    return out;
+  }, [nodes]);
   // Quick vault switcher (click the vault name).
   const [switcher, setSwitcher] = useState(null); // null = closed, else the recent vaults
   const switcherRef = useRef(null);
@@ -360,6 +373,70 @@ export default function Sidebar({
     onSetPins(next);
   };
 
+  // ---- drag a page onto another page: its text is added to the bottom of that page ----
+  const PAGE_MIME = 'application/x-local-notes-page';
+  const [dragPage, setDragPage] = useState(null); // { from, title } while dragging a page
+  const [dropOn, setDropOn] = useState(null); // page path under the pointer
+  const openTimer = useRef(null);
+  const canDrop = (path) => !!dragPage && !!onAppendPage && path !== dragPage.from && !secretByPath.has(path);
+  const startPageDrag = (e, path, title) => {
+    e.dataTransfer.setData(PAGE_MIME, path);
+    e.dataTransfer.effectAllowed = 'move';
+    // A small card that follows the pointer, so it reads as "carrying this page".
+    const ghost = document.createElement('div');
+    ghost.className = 'page-drag-ghost';
+    const t = document.createElement('div');
+    t.className = 'page-drag-title';
+    t.textContent = title;
+    const sub = document.createElement('div');
+    sub.className = 'page-drag-sub';
+    sub.textContent = 'Drop on a page to add it to the bottom';
+    ghost.append(t, sub);
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, 14, 16);
+    setTimeout(() => ghost.remove(), 0);
+    setDragPage({ from: path, title });
+  };
+  const endPageDrag = () => {
+    clearTimeout(openTimer.current?.id);
+    openTimer.current = null;
+    setDragPage(null);
+    setDropOn(null);
+  };
+  // Handlers that make a page row a drop target. `fallback` handles other drags (pin reordering).
+  const dropTarget = (path, fallback = {}) => ({
+    onDragOver: (e) => {
+      if (!dragPage) return fallback.onDragOver?.(e);
+      if (!canDrop(path)) {
+        if (dropOn === path) setDropOn(null);
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dropOn !== path) setDropOn(path);
+    },
+    onDragLeave: (e) => {
+      if (dragPage && !e.currentTarget.contains(e.relatedTarget)) setDropOn((d) => (d === path ? null : d));
+    },
+    onDrop: (e) => {
+      if (!dragPage) return fallback.onDrop?.(e);
+      if (!canDrop(path)) return;
+      e.preventDefault();
+      const from = dragPage.from;
+      endPageDrag();
+      onAppendPage(from, path);
+    },
+  });
+  // While dragging a page, hovering a closed folder opens it so its pages can be reached.
+  const folderDragOver = (path, open) => (e) => {
+    if (!dragPage || open) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+    if (openTimer.current?.path === path) return;
+    clearTimeout(openTimer.current?.id);
+    openTimer.current = { path, id: setTimeout(() => expand(path), 600) };
+  };
+
   const menuItems = (m) => {
     if (!m) return [];
     if (m.kind === 'sort') return SORTS.map(([v, label]) => [label, () => chooseSort(v), false, v === sort ? '✓' : '']);
@@ -369,6 +446,7 @@ export default function Sidebar({
         ['Open in new window', () => openInNewWindow(folderHash(m.path))],
         ['-'],
         ['New page', () => newPage(m.path)],
+        ...(secretNotes?.onNew ? [['New secret note', () => secretNotes.onNew(m.path)]] : []),
         ['New folder', () => newFolder(m.path)],
         ['Rename', () => setRenaming(m.path)],
         ['-'],
@@ -380,6 +458,14 @@ export default function Sidebar({
       ['Open in new tab', () => openInNewTab(pageHash(m.path))],
       ['Open in new window', () => openInNewWindow(pageHash(m.path))],
       ...(m.kind === 'page' ? [['-'], ['Add sub-page', () => onAddSubpage(m.path)]] : []),
+      ...(secretNotes?.onMakeSecret
+        ? [
+            ['-'],
+            secretByPath.has(m.path)
+              ? ['Make regular page', () => secretNotes.onMakeRegular(m.path)]
+              : ['Make secret note', () => secretNotes.onMakeSecret(m.path)],
+          ]
+        : []),
       ['-'],
       ['Delete page', () => onDeletePage(m.path), true, '⌫'],
     ];
@@ -413,6 +499,13 @@ export default function Sidebar({
             className={`tree-row is-folder${currentPath === `${node.path}/` ? ' active' : ''}${menu?.path === node.path ? ' menu-open' : ''}`}
             style={pad}
             onContextMenu={(e) => openMenu(e, node.path, 'folder')}
+            onDragOver={folderDragOver(node.path, open)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget) && openTimer.current?.path === node.path) {
+                clearTimeout(openTimer.current.id);
+                openTimer.current = null;
+              }
+            }}
           >
             {renaming === node.path ? (
               <span className="tree-link">
@@ -474,9 +567,15 @@ export default function Sidebar({
     return (
       <div key={node.path}>
         <div
-          className={`tree-row is-page${node.path === currentPath ? ' active' : ''}${menu?.path === node.path && menu.kind === 'page' ? ' menu-open' : ''}`}
+          className={`tree-row is-page${node.path === currentPath ? ' active' : ''}${menu?.path === node.path && menu.kind === 'page' ? ' menu-open' : ''}${
+            dragPage?.from === node.path ? ' dragging' : ''
+          }${dropOn === node.path ? ' drop-into' : ''}`}
           style={pad}
           onContextMenu={(e) => openMenu(e, node.path, 'page')}
+          draggable={!!onAppendPage && !node.own && !node.secret}
+          onDragStart={(e) => startPageDrag(e, node.path, node.title)}
+          onDragEnd={endPageDrag}
+          {...dropTarget(node.path)}
         >
           <a
             className="tree-link"
@@ -495,7 +594,13 @@ export default function Sidebar({
             <span className="tree-chevron spacer" />
             <span className="tree-icon">{Icon.page}</span>
             <span className="tree-title">{node.title}</span>
+            {node.secret && (
+              <span className="tree-lock" title="Secret note" aria-label="Secret note">
+                {Icon.lock}
+              </span>
+            )}
           </a>
+          {dropOn === node.path && <span className="tree-drop-hint">Add to bottom</span>}
         </div>
       </div>
     );
@@ -579,15 +684,6 @@ export default function Sidebar({
         <span>Search</span>
         <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘P' : 'Ctrl+P'}</kbd>
       </button>
-      {onSecrets && (
-        <button className="sidebar-search" onClick={onSecrets} title="Every secret in this vault">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="4" y="11" width="16" height="10" rx="2" />
-            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-          </svg>
-          <span>Secrets</span>
-        </button>
-      )}
       {notice && (
         <button className="sidebar-search sidebar-notice" onClick={notice.onClick} title={notice.title}>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -608,7 +704,9 @@ export default function Sidebar({
                   key={p}
                   className={`tree-row is-page pinned-row${p === currentPath ? ' active' : ''}${dragPin?.from === i ? ' dragging' : ''}${
                     dragPin && dragPin.to === i && dragPin.to !== dragPin.from && dragPin.to !== dragPin.from + 1 ? ' drop-before' : ''
-                  }${dragPin && i === pinned.length - 1 && dragPin.to === pinned.length && dragPin.from !== i ? ' drop-after' : ''}`}
+                  }${dragPin && i === pinned.length - 1 && dragPin.to === pinned.length && dragPin.from !== i ? ' drop-after' : ''}${
+                    dropOn === p ? ' drop-into' : ''
+                  }`}
                   style={{ paddingLeft: 6 }}
                   draggable
                   title="Drag to reorder"
@@ -617,18 +715,20 @@ export default function Sidebar({
                     e.dataTransfer.effectAllowed = 'move';
                     setDragPin({ from: i, to: null });
                   }}
-                  onDragOver={(e) => {
-                    if (!dragPin) return;
-                    e.preventDefault();
-                    const to = dropIndexFor(e, i);
-                    if (to !== dragPin.to) setDragPin({ ...dragPin, to });
-                  }}
-                  onDrop={(e) => {
-                    if (!dragPin) return;
-                    e.preventDefault();
-                    movePin(dragPin.from, dropIndexFor(e, i));
-                    setDragPin(null);
-                  }}
+                  {...dropTarget(p, {
+                    onDragOver: (e) => {
+                      if (!dragPin) return;
+                      e.preventDefault();
+                      const to = dropIndexFor(e, i);
+                      if (to !== dragPin.to) setDragPin({ ...dragPin, to });
+                    },
+                    onDrop: (e) => {
+                      if (!dragPin) return;
+                      e.preventDefault();
+                      movePin(dragPin.from, dropIndexFor(e, i));
+                      setDragPin(null);
+                    },
+                  })}
                   onDragEnd={() => setDragPin(null)}
                   onContextMenu={(e) => openMenu(e, p, 'pin')}
                 >
@@ -647,7 +747,13 @@ export default function Sidebar({
                   >
                     <span className="tree-icon pin-icon">{Icon.pin}</span>
                     <span className="tree-title">{titleByPath.get(p)}</span>
+                    {secretByPath.has(p) && (
+                      <span className="tree-lock" title="Secret note" aria-label="Secret note">
+                        {Icon.lock}
+                      </span>
+                    )}
                   </a>
+                  {dropOn === p && <span className="tree-drop-hint">Add to bottom</span>}
                   <span className="tree-actions">
                     <button
                       title="Unpin"
@@ -727,6 +833,11 @@ export default function Sidebar({
         <button className="new-page" onClick={() => newFolder(null)}>
           {Icon.folderPlain} New folder
         </button>
+        {secretNotes?.onNew && (
+          <button className="new-page" onClick={() => secretNotes.onNew(null)}>
+            {Icon.lock} New secret note
+          </button>
+        )}
       </div>
     </aside>
   );

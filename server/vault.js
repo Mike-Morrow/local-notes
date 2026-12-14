@@ -16,6 +16,7 @@ import fss from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import YAML from 'yaml';
+import { isSecretBody } from './secretNote.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -291,7 +292,9 @@ export class Vault {
       } else if (e.isFile()) {
         if (/\.md$/i.test(e.name)) {
           const title = e.name.slice(0, -3);
-          pages.push({ type: 'page', title, path: rel, children: [], ...(await stats(rel)), own: title.toLowerCase() === own });
+          const node = { type: 'page', title, path: rel, children: [], ...(await stats(rel)), own: title.toLowerCase() === own };
+          if (await this.isSecretPage(rel)) node.secret = true;
+          pages.push(node);
         } else if (isAttachment(e.name)) files.push(rel);
       }
     }
@@ -301,6 +304,23 @@ export class Vault {
     folders.sort(byTime);
     pages.sort((a, b) => (b.own ? 1 : 0) - (a.own ? 1 : 0) || byTime(a, b));
     return [...folders, ...pages];
+  }
+
+  // Is this page a secret note? Only the start of the file is read.
+  async isSecretPage(rel) {
+    let fh;
+    try {
+      fh = await fs.open(this.abs(rel), 'r');
+      const buf = Buffer.alloc(4096);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      const head = buf.subarray(0, bytesRead).toString('utf8');
+      const { body } = splitFrontMatter(head);
+      return body.startsWith('🔒 Secret note') && (bytesRead < buf.length ? isSecretBody(body) : true);
+    } catch {
+      return false;
+    } finally {
+      await fh?.close();
+    }
   }
 
   async listMarkdown(relDir = '', out = []) {
@@ -390,6 +410,9 @@ export class Vault {
       throw new HttpError(409, 'This page was changed somewhere else');
     }
     await this.writeAtomic(abs, buildFile(fm, next));
+    // A secret note's images and files are referenced inside its encrypted body, where we can't
+    // see them, so never treat them as removed.
+    if (isSecretBody(oldBody) || isSecretBody(next)) return { version: bodyVersion(next) };
     try {
       await this.syncImages(rel, oldBody, next);
     } catch (e) {
@@ -459,7 +482,8 @@ export class Vault {
     const rel = joinRel(dir, `${name}.md`);
     await this.writeAtomic(this.abs(rel), buildFile(null, ''));
 
-    if (parentPath && linkInParent) {
+    if (parentPath && linkInParent && !(await this.isSecretPage(parentPath))) {
+      // (A secret note's text is encrypted, so no link is added to it.)
       const target = await this.linkTargetFor(rel);
       const p = await this.readPage(parentPath);
       const body = p.body.replace(/\s*$/, '');
@@ -562,6 +586,44 @@ export class Vault {
     }
     await this.remapPins((p) => (p === rel ? null : p));
     return { trashed };
+  }
+
+  // Drag a page onto another: the dragged page's text goes at the bottom of the target under its
+  // title and the time it was added, and the dragged page moves to the trash. Returns what undo needs.
+  async appendPage(from, into, stamp) {
+    if (!from || !into || from === into) throw new HttpError(400, 'Pick a different page to add it to');
+    const src = await this.readPage(from);
+    const dst = await this.readPage(into);
+    if (!src.exists || !dst.exists) throw new HttpError(404, 'Page not found');
+    if (isSecretBody(src.body) || isSecretBody(dst.body)) throw new HttpError(400, "Secret notes can't be combined with other pages");
+    const title = src.title.replace(/[\\`*_[\]#<>]/g, '\\$&');
+    const text = src.body.trim();
+    const added = `### ${title}\n\n*Added ${String(stamp || new Date().toLocaleString()).replace(/[*_\n]/g, ' ')}*${text ? `\n\n${text}` : ''}\n`;
+    const head = dst.body.replace(/\s+$/, '');
+    const sep = head ? '\n\n---\n\n' : '';
+    await this.savePage(into, head + sep + added, { force: true });
+    const { trashed } = await this.deletePage(from);
+    return { trashed, added: sep + added, title: src.title };
+  }
+
+  // Undo appendPage: take the added text back out of the target and restore the dragged page.
+  async unappendPage(from, into, trashed, added) {
+    const dst = await this.readPage(into);
+    const body = dst.body;
+    const a = String(added || '');
+    let next = null;
+    if (a && body.endsWith(a)) next = body.slice(0, -a.length);
+    else if (a && body.replace(/\s+$/, '').endsWith(a.replace(/\s+$/, ''))) next = body.replace(/\s+$/, '').slice(0, -a.replace(/\s+$/, '').length);
+    else {
+      const core = a.replace(/^\s*---\s*/, '').trim();
+      const i = core ? body.indexOf(core) : -1;
+      if (i < 0 || body.indexOf(core, i + 1) >= 0) throw new HttpError(409, 'The added text was edited, so it was left in place');
+      next = body.slice(0, i).replace(/\s*---\s*$/, '') + body.slice(i + core.length);
+    }
+    next = next.replace(/\s+$/, '') + (next.trim() ? '\n' : '');
+    if (trashed) await this.restoreFromTrash(trashed, from);
+    await this.savePage(into, next, { force: true });
+    return { path: from };
   }
 
   async uniqueTrashName(name) {
@@ -757,7 +819,8 @@ export class Vault {
       if (text == null) continue;
       const { fm, body } = splitFrontMatter(text);
       const title = posix.basename(stripMd(rel));
-      const clean = searchableText(body);
+      const secret = isSecretBody(body);
+      const clean = secret ? '' : searchableText(body); // a secret note: only its name is searchable
       const nTitle = norm(title);
       const nFm = norm(fm || '');
       const nBody = norm(clean);
@@ -777,25 +840,13 @@ export class Vault {
       } else if (inFm) {
         snippet = (fm || '').split(/\r?\n/).find((l) => terms.some((t) => norm(l).includes(t))) || '';
       } else snippet = clean.slice(0, 140) + (clean.length > 140 ? '…' : '');
-      results.push({ type: 'page', path: rel, title, where, snippet, score });
+      results.push({ type: 'page', path: rel, title, where, snippet, score, ...(secret ? { secret: true } : {}) });
     }
     results.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, undefined, { numeric: true }));
     return results.slice(0, limit);
   }
 
   // Page text cached by modification time, so repeated searches are fast.
-  // Every secret in the vault: [{ label, token, path }]. Values stay encrypted (only the desktop
-  // app can unlock them).
-  async listSecrets() {
-    const out = [];
-    const re = /`🔒 ?([^`\n]*?)::(v1:[A-Za-z0-9+/]+={0,2})`/g;
-    for (const rel of await this.listMarkdown()) {
-      const text = await this.readCached(rel).catch(() => '');
-      for (const m of String(text).matchAll(re)) out.push({ label: m[1].trim() || 'Secret', token: m[2], path: rel });
-    }
-    return out;
-  }
-
   async readCached(rel) {
     this.readCache ??= new Map();
     const abs = this.abs(rel);

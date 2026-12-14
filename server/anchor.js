@@ -11,12 +11,11 @@ export const CONTEXT = 32; // characters of prefix/suffix kept with a quote
 export const squash = (s) => String(s ?? '').replace(/\s+/g, ' ');
 
 // Markdown → the text a reader sees (roughly; only needs to agree with docText() below).
-// Things the editor shows as chips (secrets, page links, images, files) become a space.
+// Things the editor shows as chips (page links, images, files) become a space.
 export function plain(md) {
   let s = String(md ?? '');
   s = s.replace(/^---\n[\s\S]*?\n---\n/, ''); // front matter
   s = s.replace(/<!--[\s\S]*?-->/g, ' ');
-  s = s.replace(/`🔒[^`\n]*`/g, ' '); // secrets
   s = s.replace(/!\[\[[^\]\n]*\]\]/g, ' '); // embeds
   s = s.replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ' '); // images
   s = s.replace(/\[\[[^\]\n]*\]\]/g, ' '); // page links

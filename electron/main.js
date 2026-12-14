@@ -208,6 +208,7 @@ function buildMenu() {
       submenu: [
         { label: 'New Page', accelerator: 'CmdOrCtrl+N', click: () => send('new-page') },
         { label: 'New Folder', accelerator: 'Alt+CmdOrCtrl+N', click: () => send('new-folder') },
+        { label: 'New Secret Note', accelerator: 'Shift+CmdOrCtrl+L', click: () => send('new-secret-note') },
         { type: 'separator' },
         {
           label: 'New Tab',
@@ -279,7 +280,7 @@ function buildMenu() {
         { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: () => send('toggle-terminal') },
         { label: 'Toggle Formatting Toolbar', accelerator: 'Alt+CmdOrCtrl+F', click: () => send('toggle-toolbar') },
         { label: 'Page History…', accelerator: 'Shift+CmdOrCtrl+H', click: () => send('page-history') },
-        { label: 'Secrets…', accelerator: 'Shift+CmdOrCtrl+K', click: () => send('secrets') },
+        { label: 'Show / Hide Secret Notes', accelerator: 'Shift+CmdOrCtrl+K', click: () => send('toggle-secret-notes') },
         { label: 'Email Inbox…', click: () => send('email-inbox') },
         { type: 'separator' },
         { role: 'reload' },

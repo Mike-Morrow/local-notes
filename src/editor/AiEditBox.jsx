@@ -37,6 +37,7 @@ export default function AiEditBox({ editor }) {
     const onOpen = () => {
       if (!editor || editor.isDestroyed) return;
       if (!native) return bridge.toast?.('Edit with AI needs the Local Notes desktop app.');
+      if (bridge.secretPage) return bridge.toast?.("Edit with AI isn't available in secret notes (their text never leaves this Mac).");
       const prep = prepare(editor, ctx());
       if (prep.error) return bridge.toast?.(prep.error);
       setTarget(editor, { from: prep.from, to: prep.to });

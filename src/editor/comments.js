@@ -62,7 +62,7 @@ export const setMarks = (editor, patch) => {
 export const getMarks = (editor) => (editor && !editor.isDestroyed ? commentsKey.getState(editor.state) : { ranges: {}, active: null });
 
 // The document as plain text, the way server/anchor.js plain() sees Markdown: blocks joined by a
-// space, chips (links, secrets, files) as a space, whitespace collapsed. `map[i]` is the document
+// space, chips (links, files) as a space, whitespace collapsed. `map[i]` is the document
 // position of character i.
 export function docText(doc) {
   let raw = '';

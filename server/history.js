@@ -184,6 +184,94 @@ export class History {
     return out;
   }
 
+  // Remove every readable version of one page from history (it just became a secret note). The
+  // snapshots are rewritten without those versions and their data is deleted, so the old text
+  // can't be recovered from history. Encrypted versions are kept. Resolves to how many went.
+  async purgeReadable(rel, isSecret) {
+    await this.ready;
+    if (this.broken) return 0;
+    await this.snapshot('Made a secret note');
+    return this.serial(async () => {
+      let commits;
+      try {
+        commits = await git.log({ ...this.opts, depth: 1_000_000 });
+      } catch {
+        return 0;
+      }
+      let id = null;
+      try {
+        id = idOf(await fsp.readFile(path.join(this.dir, rel), 'utf8'));
+      } catch {}
+      const texts = new Map();
+      const text = async (oid) => {
+        if (!texts.has(oid)) texts.set(oid, await this.readText(oid));
+        return texts.get(oid);
+      };
+      const removed = new Set();
+      const drop = async (p, oid) => {
+        if (p !== rel && !id) return false;
+        const t = await text(oid);
+        if (p !== rel && idOf(t) !== id) return false; // a different page
+        return !isSecret(splitFrontMatter(t).body);
+      };
+      const memo = new Map();
+      const rewrite = async (treeOid, prefix) => {
+        const key = `${treeOid}:${prefix}`;
+        if (memo.has(key)) return memo.get(key);
+        const entries = (await git.readTree({ ...this.opts, oid: treeOid })).tree;
+        let changed = false;
+        const out = [];
+        for (const e of entries) {
+          const p = prefix ? `${prefix}/${e.path}` : e.path;
+          if (e.type === 'tree') {
+            const n = await rewrite(e.oid, p);
+            if (n !== e.oid) changed = true;
+            if (n) out.push({ ...e, oid: n });
+          } else if (e.type === 'blob' && tracked(p) && (await drop(p, e.oid))) {
+            removed.add(e.oid);
+            changed = true;
+          } else out.push(e);
+        }
+        const result = !changed ? treeOid : out.length ? await git.writeTree({ ...this.opts, tree: out }) : null;
+        memo.set(key, result);
+        return result;
+      };
+      const map = new Map();
+      let rewritten = false;
+      for (const c of [...commits].reverse()) {
+        const tree = (await rewrite(c.commit.tree, '')) ?? (await git.writeTree({ ...this.opts, tree: [] }));
+        const parent = c.commit.parent.map((p) => map.get(p) || p);
+        if (tree === c.commit.tree && parent.every((p, i) => p === c.commit.parent[i])) {
+          map.set(c.oid, c.oid);
+          continue;
+        }
+        map.set(c.oid, await git.writeCommit({ ...this.opts, commit: { ...c.commit, tree, parent } }));
+        rewritten = true;
+      }
+      if (!rewritten) return 0;
+      const branch = (await git.currentBranch({ ...this.opts, fullname: true }).catch(() => null)) || 'refs/heads/main';
+      await git.writeRef({ ...this.opts, ref: branch, value: map.get(commits[0].oid), force: true });
+
+      // Delete the removed versions' data (unless identical text is still used elsewhere).
+      const used = new Set();
+      const seen = new Set();
+      const walk = async (treeOid) => {
+        if (seen.has(treeOid)) return;
+        seen.add(treeOid);
+        for (const e of (await git.readTree({ ...this.opts, oid: treeOid })).tree) {
+          if (e.type === 'tree') await walk(e.oid);
+          else used.add(e.oid);
+        }
+      };
+      for (const oid of new Set(map.values())) await walk((await git.readCommit({ ...this.opts, oid })).commit.tree);
+      for (const oid of removed) {
+        if (used.has(oid)) continue;
+        await fsp.rm(path.join(this.gitdir, 'objects', oid.slice(0, 2), oid.slice(2)), { force: true });
+      }
+      return removed.size;
+    });
+  }
+
   // The body (without front matter) of one version.
   async versionBody(version) {
     await this.ready;

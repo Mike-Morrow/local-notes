@@ -16,24 +16,25 @@ import { bridge } from '../bridge.js';
 import { docToMarkdown, makeCtx, markdownToHtml } from '../markdown.js';
 import { openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { childDir } from '../paths.js';
-import { LinkShortcut, PageLink, TrailingNode } from './extensions.js';
+import { LinkShortcut, NestedBullets, PageLink, ParenListRule, TrailingNode } from './extensions.js';
 import Toolbar from './Toolbar.jsx';
 import TableControls, { TableKeys } from './TableControls.jsx';
 import { ImageGroup } from './ImageGroup.jsx';
 import { IMG_MIME, blockDropPos, insertFiles, moveImageToBlock } from './images.js';
 import { FileAttachment, MediaBlock } from './media.js';
 import { Toggle, ToggleBody, ToggleSummary } from './toggle.js';
-import { Secret } from './secret.js';
-import SecretDialog from './SecretDialog.jsx';
 import AiEditBox from './AiEditBox.jsx';
+import FindBar from './FindBar.jsx';
+import { FindInPage } from './find.js';
 import { AiTarget } from './aiEdit.js';
 import { CommentMarks } from './comments.js';
+import { encryptNote } from '../secrets.js';
 import CommentsRail from './CommentsRail.jsx';
 import { AtMention, WikiMention } from './menus.jsx';
 
 const SAVE_DELAY = 600;
 
-const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onNavigate, onConflict, toolbarSlot, commentsOn, onShowComments, onCommentCount }, ref) {
+const PageEditor = forwardRef(function PageEditor({ page, secret = false, onStatus, onError, onNavigate, onConflict, toolbarSlot, commentsOn, onShowComments, onCommentCount }, ref) {
   const pathRef = useRef(page.path);
   pathRef.current = page.path;
   const editorRef = useRef(null);
@@ -45,6 +46,8 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   const base = useRef(page.version || null); // version of the file this editor started from
   const conflict = useRef(false); // saving paused until the user resolves a conflict
   const saveFailed = useRef(false);
+  const secretRef = useRef(secret); // a secret note: encrypted before every save
+  secretRef.current = secret;
 
   const ctx = () => makeCtx(pathRef.current, bridge.pages, bridge.files);
   const initialHtml = useMemo(() => markdownToHtml(page.body, ctx()), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,7 +66,9 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     chain.current = chain.current
       .then(async () => {
         onStatus?.('saving');
-        const r = await api.savePage(path, md, { keepalive, base: base.current, force });
+        // A secret note is only ever written encrypted; if that fails, nothing is written.
+        const body = secretRef.current ? await encryptNote(md) : md;
+        const r = await api.savePage(path, body, { keepalive, base: base.current, force });
         if (r?.version) base.current = r.version;
         lastSaved.current = md;
         conflict.current = false;
@@ -89,6 +94,9 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: 'var(--accent)', width: 3 } }),
+      NestedBullets,
+      ParenListRule,
+      FindInPage,
       Placeholder.configure({
         includeChildren: true,
         placeholder: ({ node, pos, editor: ed }) => {
@@ -112,7 +120,6 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
       ImageGroup,
       MediaBlock,
       FileAttachment,
-      Secret,
       AiTarget,
       CommentMarks,
       Toggle,
@@ -162,6 +169,43 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
     onBlur: () => flush(),
   });
   editorRef.current = editor;
+
+  // A page was just dragged into this one: scroll to where it landed and flash it.
+  useEffect(() => {
+    const r = bridge.reveal;
+    if (!editor || !r || r.path !== page.path) return;
+    const t = setTimeout(() => {
+      if (editor.isDestroyed || bridge.reveal !== r) return;
+      bridge.reveal = null;
+      const { doc } = editor.state;
+      let at = -1;
+      doc.forEach((n, pos) => {
+        if (n.type.name === 'heading' && n.textContent.trim() === r.title.trim()) at = pos;
+      });
+      if (at < 0) return;
+      const els = [];
+      doc.forEach((n, pos) => {
+        if (pos < at || (n.isTextblock && !n.content.size)) return;
+        const el = editor.view.nodeDOM(pos);
+        if (el?.classList) els.push(el);
+      });
+      const host = editor.view.dom.closest('.page');
+      if (!els.length || !host) return;
+      els[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+      // An overlay rather than classes on the text: ProseMirror would undo those.
+      const h = host.getBoundingClientRect();
+      const top = Math.min(...els.map((el) => el.getBoundingClientRect().top));
+      const bottom = Math.max(...els.map((el) => el.getBoundingClientRect().bottom));
+      const left = Math.min(...els.map((el) => el.getBoundingClientRect().left));
+      const right = Math.max(...els.map((el) => el.getBoundingClientRect().right));
+      const flash = document.createElement('div');
+      flash.className = 'just-appended';
+      Object.assign(flash.style, { top: `${top - h.top - 6}px`, left: `${left - h.left - 10}px`, width: `${right - left + 20}px`, height: `${bottom - top + 12}px` });
+      host.appendChild(flash);
+      setTimeout(() => flash.remove(), 2700);
+    }, 60);
+    return () => clearTimeout(t);
+  }, [editor, page.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Click below the text: start a fresh empty line at the end, like Notion.
   const focusEndRef = useRef(null);
@@ -400,16 +444,26 @@ const PageEditor = forwardRef(function PageEditor({ page, onStatus, onError, onN
 
   return (
     <>
-      {toolbarSlot && createPortal(<Toolbar editor={editor} onError={onError} />, toolbarSlot)}
+      {toolbarSlot && createPortal(<Toolbar editor={editor} onError={onError} secret={secret} />, toolbarSlot)}
       <div className="editor-wrap" ref={wrapRef}>
         <EditorContent editor={editor} onClick={onClick} onAuxClick={onAuxClick} />
         <TableControls editor={editor} wrapRef={wrapRef} />
       </div>
-      <SecretDialog editor={editor} />
       <AiEditBox editor={editor} />
-      <CommentsRail editor={editor} path={page.path} visible={commentsOn} onShow={onShowComments} onCount={onCommentCount} />
+      <FindBar editor={editor} />
+      {secret ? <SecretNoComments /> : <CommentsRail editor={editor} path={page.path} visible={commentsOn} onShow={onShowComments} onCount={onCommentCount} />}
     </>
   );
 });
+
+// Secret notes have no comments (they'd store the note's text unencrypted).
+function SecretNoComments() {
+  useEffect(() => {
+    const say = () => bridge.toast?.("Comments aren't available in secret notes.");
+    window.addEventListener('ln-comment-new', say);
+    return () => window.removeEventListener('ln-comment-new', say);
+  }, []);
+  return null;
+}
 
 export default PageEditor;

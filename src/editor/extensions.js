@@ -1,4 +1,4 @@
-import { Extension, Node } from '@tiptap/core';
+import { Extension, Node, wrappingInputRule } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { bridge } from '../bridge.js';
 import { resolvePage, titleOf } from '../paths.js';
@@ -84,6 +84,48 @@ export const TrailingNode = Extension.create({
           if (last && last.type.name === 'paragraph') return null;
           return state.tr.insert(state.doc.content.size, state.schema.nodes.paragraph.create()).setMeta('addToHistory', false);
         },
+      }),
+    ];
+  },
+});
+
+// Tab in a list nests the item. A list nested inside another list is a bulleted list by default,
+// even under a numbered list (the item can still be switched back with the toolbar).
+export const NestedBullets = Extension.create({
+  name: 'nestedBullets',
+  priority: 200, // before the list item's own Tab
+  addKeyboardShortcuts() {
+    return {
+      Tab: ({ editor }) => {
+        if (!editor.isActive('listItem') || !editor.commands.sinkListItem('listItem')) return false;
+        const { state } = editor;
+        const { $from } = state.selection;
+        for (let d = $from.depth; d > 0; d--) {
+          const name = $from.node(d).type.name;
+          if (name === 'bulletList' || name === 'taskList') break;
+          if (name !== 'orderedList') continue;
+          let nested = false;
+          for (let k = d - 1; k > 0; k--) if ($from.node(k).type.name === 'listItem') nested = true;
+          if (nested) editor.view.dispatch(state.tr.setNodeMarkup($from.before(d), state.schema.nodes.bulletList));
+          break;
+        }
+        return true;
+      },
+    };
+  },
+});
+
+// "1) " starts a numbered list, like "1. " does.
+export const ParenListRule = Extension.create({
+  name: 'parenListRule',
+  addInputRules() {
+    const type = this.editor.schema.nodes.orderedList;
+    return [
+      wrappingInputRule({
+        find: /^(\d+)\)\s$/,
+        type,
+        getAttributes: (m) => ({ start: +m[1] }),
+        joinPredicate: (m, node) => node.childCount + node.attrs.start === +m[1],
       }),
     ];
   },

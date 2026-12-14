@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Vault, HttpError } from './vault.js';
 import { History } from './history.js';
 import { Comments } from './comments.js';
+import { isSecretBody } from './secretNote.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = path.join(os.homedir(), '.local-notes');
@@ -197,7 +198,23 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.get('/api/search', h(async (req, res) => res.json({ results: await V().search(String(req.query.q || '')) })));
 
   // ---- pages ----
-  app.get('/api/secrets', h(async (req, res) => res.json({ secrets: await V().listSecrets() })));
+
+  // ---- secret notes ----
+  // Turn a page into a secret note. The desktop app encrypts the text; this saves it, removes the
+  // page's comments (they quote its text) and its readable versions from page history.
+  app.post(
+    '/api/page/secret',
+    h(async (req, res) => {
+      const v = V();
+      const { path: rel, body } = req.body || {};
+      if (!isSecretBody(body)) throw new HttpError(400, 'That is not an encrypted secret note');
+      const r = await v.savePage(rel, body, { force: true });
+      await v.comments.clear(rel, 'all').catch(() => 0);
+      const purged = v.history ? await v.history.purgeReadable(rel, isSecretBody) : 0;
+      notify(req, { paths: [rel], comments: [rel], tree: true });
+      res.json({ ...r, purged });
+    }),
+  );
 
   // ---- page history ----
   app.get(
@@ -251,6 +268,26 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
       const r = await V().deletePage(req.query.path);
       notify(req, { deleted: [{ path: req.query.path }], tree: true });
       res.json({ ok: true, ...r });
+    }),
+  );
+
+  // ---- drag a page onto another (append) ----
+  app.post(
+    '/api/page/append',
+    h(async (req, res) => {
+      const { from, into, stamp } = req.body;
+      const r = await V().appendPage(from, into, stamp);
+      notify(req, { paths: [into], deleted: [{ path: from }], tree: true });
+      res.json(r);
+    }),
+  );
+  app.post(
+    '/api/page/unappend',
+    h(async (req, res) => {
+      const { from, into, trashed, added } = req.body;
+      const r = await V().unappendPage(from, into, trashed, added);
+      notify(req, { paths: [from, into], tree: true });
+      res.json(r);
     }),
   );
 

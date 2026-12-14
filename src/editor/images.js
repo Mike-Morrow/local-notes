@@ -1,3 +1,4 @@
+import { bridge } from '../bridge.js';
 import { api } from '../api.js';
 import { fileUrl } from '../paths.js';
 import { mediaKind } from './media.js';
@@ -64,6 +65,8 @@ export function blockDropPos(view, event) {
 // Paste / drop / toolbar entry point for any files: images become image blocks, video and
 // audio become players, anything else becomes a file chip.
 export async function insertFiles(editor, files, pos = null) {
+  // Files are stored as-is in attachments/, so they'd sit unencrypted beside a secret note.
+  if (bridge.secretPage) throw new Error("files can't be added to secret notes (they'd be stored unencrypted)");
   const list = [...files];
   if (!list.length) return;
   if (list.every((f) => mediaKind(f) === 'image')) return insertImageFiles(editor, list, pos);

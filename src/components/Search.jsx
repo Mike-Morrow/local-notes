@@ -30,7 +30,7 @@ function Highlight({ text, terms }) {
 
 const WHERE = { name: 'Name', properties: 'Properties', content: 'Text' };
 
-export default function Search({ onClose, onOpenPage, onOpenFolder }) {
+export default function Search({ onClose, onOpenPage, onOpenFolder, hideSecret = false }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const [sel, setSel] = useState(0);
@@ -50,7 +50,7 @@ export default function Search({ onClose, onOpenPage, onOpenFolder }) {
       try {
         const r = await api.search(query);
         if (my === seq.current) {
-          setResults(r.results);
+          setResults(hideSecret ? r.results.filter((x) => !x.secret) : r.results);
           setSel(0);
         }
       } catch {
@@ -60,7 +60,7 @@ export default function Search({ onClose, onOpenPage, onOpenFolder }) {
       }
     }, 120);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, hideSecret]);
 
   useEffect(() => {
     listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });

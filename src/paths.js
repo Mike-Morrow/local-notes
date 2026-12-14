@@ -69,7 +69,7 @@ export function findChain(nodes, path, trail = []) {
 
 export function flattenPages(nodes, out = []) {
   for (const n of nodes) {
-    if (n.type !== 'folder') out.push({ path: n.path, title: n.title });
+    if (n.type !== 'folder') out.push(n.secret ? { path: n.path, title: n.title, secret: true } : { path: n.path, title: n.title });
     flattenPages(n.children, out);
   }
   return out;

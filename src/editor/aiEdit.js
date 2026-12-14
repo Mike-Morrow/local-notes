@@ -2,7 +2,7 @@
 //
 // Scope is enforced here, not left to the AI:
 //  - Only the highlighted passage is sent. Anything the AI shouldn't see or can't recreate —
-//    secrets, images, files, links to pages — is swapped for a ⟦n⟧ marker first.
+//    images, files, links to pages — is swapped for a ⟦n⟧ marker first.
 //  - The answer must keep every marker exactly once; otherwise it's refused.
 //  - The answer only ever replaces the highlighted range (tracked as you type elsewhere), and only
 //    if that text is unchanged since you asked.
@@ -53,8 +53,6 @@ function describe(node) {
   switch (node.type) {
     case 'pageLink':
       return `a link to the page “${a.label || (a.path ? titleOf(a.path) : a.target || 'another page')}”`;
-    case 'secret':
-      return 'a secret (its value is hidden)';
     case 'fileAttachment':
       return `an attached file${a.name || a.src ? ` (${a.name || String(a.src).split('/').pop()})` : ''}`;
     case 'mediaBlock':
@@ -72,8 +70,6 @@ function chipLabel(node) {
   switch (node.type) {
     case 'pageLink':
       return `↗ ${a.label || (a.path ? titleOf(a.path) : a.target || 'page')}`;
-    case 'secret':
-      return `🔒 ${a.label || 'Secret'}`;
     case 'fileAttachment':
       return `📎 ${a.name || String(a.src || 'file').split('/').pop()}`;
     case 'mediaBlock':

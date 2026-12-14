@@ -127,7 +127,7 @@ export default function InboxSettings({ currentVault, onOpenPage, onOpenVault, o
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal inbox-settings" role="dialog" aria-label="Email inbox">
-        <div className="secrets-head">
+        <div className="modal-head">
           <h2>Email inbox</h2>
           <span className="topbar-spacer" />
           <button className="history-close" onClick={onClose} aria-label="Close" title="Close (Esc)">

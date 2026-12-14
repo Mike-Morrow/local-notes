@@ -11,6 +11,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { CONTEXT, contextAround, occurrences, plain } from './anchor.js';
 import { HttpError, buildFile, splitFrontMatter } from './vault.js';
+import { isSecretBody } from './secretNote.js';
 
 const MAX_TEXT = 5000;
 const MAX_QUOTE = 600;
@@ -125,6 +126,7 @@ export class Comments {
     if (q.length > MAX_QUOTE) throw new HttpError(400, `The quote is too long (max ${MAX_QUOTE} characters). Quote a shorter phrase.`);
     const t = cleanText(text);
     return this.change(rel, (comments, body) => {
+      if (isSecretBody(body)) throw new HttpError(400, "Comments aren't available on secret notes (their text is encrypted).");
       let ctx;
       if (fromEditor) {
         ctx = { prefix: String(prefix ?? '').slice(-CONTEXT), suffix: String(suffix ?? '').slice(0, CONTEXT) };

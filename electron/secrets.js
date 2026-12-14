@@ -1,14 +1,14 @@
-// Secrets in notes (desktop app).
+// Secret notes (desktop app).
 //
-// A secret is stored in the page as encrypted text: `🔒 Label::v1:<base64>`. Only the label is
-// readable; the value is AES-256-GCM encrypted with a key that never leaves this Mac — it's kept
-// in ~/.local-notes/secrets.key, itself encrypted by the macOS Keychain (Electron safeStorage).
-// So page history, sync, Obsidian and Claude Code only ever see ciphertext.
+// A secret note's text is stored encrypted (see server/secretNote.js): AES-256-GCM with a key
+// that never leaves this Mac — it's kept in ~/.local-notes/secrets.key, itself encrypted by the
+// macOS Keychain (Electron safeStorage). So page history, sync, Obsidian and Claude Code only ever
+// see ciphertext.
 //
-// Revealing, copying or editing a secret asks macOS to confirm it's you (Touch ID, or your login
-// password), then stays unlocked for a few minutes. Encrypting a new secret needs no prompt.
+// Opening a secret note asks macOS to confirm it's you (Touch ID, or your login password), then
+// stays unlocked for a few minutes. Saving (encrypting) needs no prompt.
 
-import { app, clipboard, ipcMain, safeStorage } from 'electron';
+import { app, ipcMain, safeStorage } from 'electron';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -19,7 +19,6 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const KEY_FILE = path.join(os.homedir(), '.local-notes', 'secrets.key');
 const UNLOCK_MS = 5 * 60_000;
-const CLIPBOARD_MS = 30_000;
 const TOKEN_RE = /^v1:([A-Za-z0-9+/]+={0,2})$/;
 
 let key = null;
@@ -53,14 +52,14 @@ function encrypt(value) {
 
 function decrypt(token) {
   const m = TOKEN_RE.exec(String(token || ''));
-  if (!m) throw new Error('Not a secret');
+  if (!m) throw new Error('Not an encrypted secret note');
   const raw = Buffer.from(m[1], 'base64');
   const d = crypto.createDecipheriv('aes-256-gcm', getKey(), raw.subarray(0, 12));
   d.setAuthTag(raw.subarray(12, 28));
   try {
     return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
   } catch {
-    throw new Error("This secret can't be unlocked on this Mac (it was made with a different key)");
+    throw new Error("This secret note can't be unlocked on this Mac (it was made with a different key)");
   }
 }
 
@@ -105,21 +104,8 @@ export function setupSecrets({ isAppUrl }) {
   ipcMain.handle(
     'secret:reveal',
     wrap(async (token) => {
-      await confirmUser('show a secret');
+      await confirmUser('open a secret note');
       return { value: decrypt(token) };
-    }),
-  );
-  ipcMain.handle(
-    'secret:copy',
-    wrap(async (token) => {
-      await confirmUser('copy a secret');
-      const value = decrypt(token);
-      clipboard.writeText(value);
-      // Clear it again soon, unless something else has been copied since.
-      setTimeout(() => {
-        if (clipboard.readText() === value) clipboard.clear();
-      }, CLIPBOARD_MS);
-      return {};
     }),
   );
   ipcMain.handle('secret:lock', wrap(async () => {

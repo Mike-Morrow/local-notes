@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import { bridge } from './bridge.js';
 import Search from './components/Search.jsx';
@@ -7,6 +7,7 @@ import VaultPicker from './components/VaultPicker.jsx';
 import PageEditor from './editor/Editor.jsx';
 import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
 import { dirname, findChain, flattenPages, hashFor, isFolderNote, pathFromHash, titleOf } from './paths.js';
+import { decryptNote, encryptNote, isSecretBody, isUnlocked, lockSecrets, secretsAvailable } from './secrets.js';
 
 // Is the user typing somewhere (editor, title, an input)? Then ⌘Z belongs to that field.
 const isTyping = (el) => !!(el instanceof Element && el.closest('.ProseMirror, input, textarea, [contenteditable="true"]'));
@@ -23,7 +24,6 @@ const terminalAvailable = typeof window !== 'undefined' && !!window.localNotesNa
 const NOTE_W = 600;
 const NOTE_H = 372; // ≈ a 400px-tall window minus the title bar
 const isNoteSize = () => !!window.localNotesNative?.setOnTop && (window.innerWidth < NOTE_W || window.innerHeight < NOTE_H);
-const SecretsPanel = lazy(() => import('./components/SecretsPanel.jsx'));
 const InboxSettings = lazy(() => import('./components/InboxSettings.jsx'));
 const PageHistory = lazy(() => import('./components/PageHistory.jsx'));
 const TerminalPanel = lazy(() => import('./components/TerminalPanel.jsx'));
@@ -196,7 +196,22 @@ export default function App() {
   }, [noteMode]); // eslint-disable-line react-hooks/exhaustive-deps
   // Page history panel: { body } holds the page as it is now, to compare versions against.
   const [historyPanel, setHistoryPanel] = useState(null);
-  const [secretsOpen, setSecretsOpen] = useState(false);
+  // Secret notes can be hidden from lists (remembered). Opening one still needs Touch ID.
+  const [showSecretNotes, setShowSecretNotes] = useState(() => {
+    try {
+      return localStorage.getItem('local-notes:secret-notes') !== 'hidden';
+    } catch {
+      return true;
+    }
+  });
+  const toggleSecretNotes = useCallback(() => {
+    setShowSecretNotes((o) => {
+      try {
+        localStorage.setItem('local-notes:secret-notes', o ? 'hidden' : 'shown');
+      } catch {}
+      return !o;
+    });
+  }, []);
   // Email inbox (desktop app): its settings dialog, and its status for the sidebar's "needs attention" notice.
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxStatus, setInboxStatus] = useState(null);
@@ -303,6 +318,7 @@ export default function App() {
   }, []);
 
   // Save pending edits before leaving a page, but never let a slow save block navigation.
+  const autoPageFor = useRef(null); // vault that already got its first page
   const flushSoon = () => Promise.race([editorRef.current?.flush(), new Promise((r) => setTimeout(r, 2000))]);
 
   const navigate = useCallback(async (path, opts = {}) => {
@@ -331,7 +347,14 @@ export default function App() {
     if (!route) {
       const first = flattenPages(tree.pages)[0];
       if (first) replaceRoute(first.path);
-      else setPage(null);
+      else {
+        setPage(null);
+        // A brand-new, empty vault opens straight onto a blank page.
+        if (!tree.pages.length && autoPageFor.current !== vault.path) {
+          autoPageFor.current = vault.path;
+          createPage(null);
+        }
+      }
       return;
     }
     if (isFolderRoute(route)) {
@@ -504,6 +527,125 @@ export default function App() {
     [loadTree, navigate, showError, movedOpenPage], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
+  // ---- secret notes ----
+  // A secret note's file holds only ciphertext (page.body). Once unlocked, its Markdown is kept in
+  // page.plain and that's what the editor shows; the editor encrypts again on every save.
+  const secretPage = !!page && isSecretBody(page.body);
+  const secretLocked = secretPage && page.plain == null;
+  const knownPlain = useRef(null); // { path, md }: text we already have (just created or converted)
+
+  const unlockSecret = useCallback(async ({ quiet = false } = {}) => {
+    const cur = pageRef.current;
+    if (!cur) return;
+    const known = knownPlain.current?.path === cur.path ? knownPlain.current.md : null;
+    knownPlain.current = null;
+    if (known == null && quiet && !(await isUnlocked())) return;
+    const fresh = await api.getPage(cur.path).catch(() => null);
+    if (!fresh || pageRef.current?.path !== cur.path) return;
+    if (!isSecretBody(fresh.body)) return setPage({ ...fresh, key: ++pageKey });
+    const md = known ?? (await decryptNote(fresh.body));
+    if (md == null || pageRef.current?.path !== cur.path) return;
+    setPage({ ...fresh, plain: md, key: ++pageKey });
+  }, []);
+
+  // Opening a locked secret note: unlock without asking if it was unlocked a moment ago.
+  useEffect(() => {
+    if (secretLocked) unlockSecret({ quiet: true });
+  }, [page?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const lockSecret = useCallback(async () => {
+    await editorRef.current?.flush();
+    lockSecrets();
+    setPage((p) => (p && p.plain != null ? { ...p, plain: undefined, key: ++pageKey } : p));
+  }, []);
+
+  // Lock again after 5 minutes without typing or clicking.
+  useEffect(() => {
+    if (!secretPage || secretLocked) return;
+    let last = Date.now();
+    const touch = () => (last = Date.now());
+    const evs = ['keydown', 'mousedown', 'wheel', 'touchstart'];
+    evs.forEach((ev) => window.addEventListener(ev, touch, true));
+    const t = setInterval(() => Date.now() - last > 5 * 60_000 && lockSecret(), 15_000);
+    return () => {
+      evs.forEach((ev) => window.removeEventListener(ev, touch, true));
+      clearInterval(t);
+    };
+  }, [secretPage, secretLocked, lockSecret]);
+
+  const createSecretNote = async (folder = null) => {
+    if (!secretsAvailable) return showError('Secret notes need the Local Notes desktop app.');
+    const path = await createPage(null, { folder, title: 'Untitled secret note', open: false });
+    if (!path) return;
+    try {
+      await api.makeSecret(path, await encryptNote(''));
+      await loadTree();
+      knownPlain.current = { path, md: '' };
+      await navigate(path, { focusTitle: true });
+    } catch (e) {
+      showError(`Couldn't make the secret note: ${e.message}`);
+    }
+  };
+
+  const makeSecret = async (path) => {
+    if (!secretsAvailable) return showError('Secret notes need the Local Notes desktop app.');
+    const title = titleOf(path);
+    const ok = window.confirm(
+      `Make “${title}” a secret note?\n\nIts text will be encrypted and need Touch ID to open. Its comments, and the readable versions of it in page history, will be deleted.`,
+    );
+    if (!ok) return;
+    try {
+      const isOpen = pageRef.current?.path === path;
+      if (isOpen) await editorRef.current?.flush();
+      const p = await api.getPage(path);
+      if (isSecretBody(p.body)) return;
+      const r = await api.makeSecret(path, await encryptNote(p.body));
+      await loadTree();
+      if (isOpen) {
+        knownPlain.current = { path, md: p.body };
+        const fresh = await api.getPage(path);
+        setStatus('saved');
+        setPage({ ...fresh, key: ++pageKey });
+      }
+      showError(`“${title}” is now a secret note.${r.purged ? ` ${r.purged} readable version${r.purged === 1 ? '' : 's'} removed from page history.` : ''}`);
+    } catch (e) {
+      showError(`Couldn't make it a secret note: ${e.message}`);
+    }
+  };
+
+  const makeRegular = async (path) => {
+    try {
+      const isOpen = pageRef.current?.path === path;
+      if (isOpen) await editorRef.current?.flush();
+      const p = await api.getPage(path);
+      if (!isSecretBody(p.body)) return;
+      const md = await decryptNote(p.body);
+      if (md == null) return;
+      await api.savePage(path, md, { force: true });
+      await loadTree();
+      if (isOpen) {
+        const fresh = await api.getPage(path);
+        setStatus('saved');
+        setPage({ ...fresh, key: ++pageKey });
+      }
+      showError(`“${titleOf(path)}” is a regular page again.`);
+    } catch (e) {
+      showError(`Couldn't change it back: ${e.message}`);
+    }
+  };
+
+  // Hidden secret notes: left out of the sidebar, pins, folder views, search and link suggestions.
+  const secretPaths = useMemo(() => new Set(flattenPages(tree?.pages || []).filter((n) => n.secret).map((n) => n.path)), [tree]);
+  const shownPages = useMemo(() => {
+    if (showSecretNotes || !secretPaths.size) return tree?.pages || [];
+    const strip = (nodes) => nodes.filter((n) => !n.secret).map((n) => (n.children?.length ? { ...n, children: strip(n.children) } : n));
+    return strip(tree?.pages || []);
+  }, [tree, showSecretNotes, secretPaths]);
+  useEffect(() => {
+    if (tree) bridge.pages = flattenPages(shownPages);
+  }, [shownPages, tree]);
+  bridge.secretPage = secretPage;
+
   bridge.navigate = navigate;
   bridge.flush = () => editorRef.current?.flush();
   bridge.createSubpage = async ({ title }) => {
@@ -673,6 +815,41 @@ export default function App() {
     }
   };
 
+  // Drag a page onto another in the sidebar: its text goes at the bottom of that page (under its
+  // title and the time) and the dragged page goes to the trash. Opens the page to show where it
+  // landed; Undo takes the text back out and restores the dragged page.
+  const appendPage = async (from, into) => {
+    try {
+      const pins = treeRef.current?.pins || [];
+      const cur = pageRef.current?.path;
+      if (cur === from || cur === into) await flushSoon();
+      const stamp = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      const r = await api.appendPage(from, into, stamp);
+      bridge.reveal = { path: into, title: r.title };
+      if (cur === from) {
+        setPage(null);
+        pageRef.current = null;
+      }
+      if (cur === into) await reloadPage();
+      await loadTree();
+      if (cur !== into) navigate(into);
+      bridge.undoToast(`Added “${r.title}” to the bottom of “${titleOf(into)}”`, async () => {
+        try {
+          if (pageRef.current?.path === into) await flushSoon();
+          await api.unappendPage({ from, into, trashed: r.trashed, added: r.added });
+          if (JSON.stringify(pins) !== JSON.stringify(treeRef.current?.pins || [])) await api.setPins(pins).catch(() => {});
+          if (pageRef.current?.path === into) await reloadPage();
+          await loadTree();
+          if (cur === from) navigate(from);
+        } catch (e) {
+          showError(`Couldn't undo: ${e.message}`);
+        }
+      });
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+
   // ⌘S saves immediately (instead of the browser's save dialog); ⌘P / ⇧⌘F open search.
   useEffect(() => {
     const onKey = (e) => {
@@ -731,7 +908,8 @@ export default function App() {
     }
     if (action === 'new-page') createPage(null, { folder: contextFolder() });
     else if (action === 'page-history') openHistory();
-    else if (action === 'secrets') setSecretsOpen(true);
+    else if (action === 'toggle-secret-notes') toggleSecretNotes();
+    else if (action === 'new-secret-note') createSecretNote(contextFolder());
     else if (action === 'email-inbox' && window.localNotesNative?.inbox) setInboxOpen(true);
     else if (action === 'toggle-sidebar') toggleSidebar();
     else if (action === 'toggle-lists') window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'toggle-lists' } }));
@@ -789,7 +967,7 @@ export default function App() {
     <div className={`app${sidebarOpen ? '' : ' sidebar-collapsed'}${noteMode ? ' note-mode' : ''}`} style={{ '--sidebar-w': `${sidebarW}px` }}>
       <Sidebar
         vault={vault}
-        nodes={tree?.pages || []}
+        nodes={shownPages}
         currentPath={page?.path || route}
         onOpen={(p) => navigate(p)}
         onCreatePage={(folder) => createPage(null, { folder })}
@@ -798,10 +976,11 @@ export default function App() {
         onDeleteFolder={deleteFolder}
         onAddSubpage={(p) => createPage(p)}
         onDeletePage={deletePage}
+        onAppendPage={appendPage}
         onSwitchVault={() => setPicker(true)}
         onSearch={() => setSearchOpen(true)}
-        onSecrets={window.localNotesNative?.secrets ? () => setSecretsOpen(true) : null}
-        pins={tree?.pins || []}
+        secretNotes={secretsAvailable ? { onNew: createSecretNote, onMakeSecret: makeSecret, onMakeRegular: makeRegular } : null}
+        pins={(tree?.pins || []).filter((p) => showSecretNotes || !secretPaths.has(p))}
         onSetPins={setPins}
         onOpenVault={openVaultPath}
         notice={
@@ -877,7 +1056,15 @@ export default function App() {
               </svg>
             </button>
           )}
-          {page && (
+          {page && secretPage && !secretLocked && (
+            <button className="topbar-icon" onClick={lockSecret} title="Lock this secret note" aria-label="Lock secret note">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+            </button>
+          )}
+          {page && !secretPage && (
             <button
               className={`topbar-icon cmt-toggle${commentsOn ? ' active' : ''}`}
               onClick={() => showComments()}
@@ -951,17 +1138,22 @@ export default function App() {
                   editorRef.current?.focus('start');
                 }}
               />
+              {secretLocked ? (
+                <SecretGate onUnlock={() => unlockSecret()} />
+              ) : (
               <PageEditor
                 ref={editorRef}
-                page={page}
+                page={secretPage ? { ...page, body: page.plain } : page}
+                secret={secretPage}
                 onStatus={onEditorStatus}
                 onError={showError}
                 onConflict={() => setConflict(true)}
                 onNavigate={(p) => navigate(p)}
                 toolbarSlot={toolbarSlot}
-                commentsOn={commentsOn}
+                commentsOn={commentsOn && !secretPage}
                 onShowComments={showCommentsOn}
               />
+              )}
               <div
                 className="page-tail"
                 onMouseDown={(e) => {
@@ -973,7 +1165,7 @@ export default function App() {
           ) : folderRoute != null ? (
             tree && (
               <FolderView
-                node={findNode(tree.pages, folderRoute)}
+                node={findNode(shownPages, folderRoute)}
                 onOpenPage={(p) => navigate(p)}
                 onOpenFolder={openFolder}
                 onCreatePage={() => createPage(null, { folder: folderRoute })}
@@ -987,7 +1179,6 @@ export default function App() {
           ) : (
             tree && (
               <div className="empty">
-                <div className="empty-emoji">📝</div>
                 <p>{tree.pages.length ? 'Pick a page from the sidebar.' : 'This vault has no pages yet.'}</p>
                 <div className="empty-actions">
                   <button className="btn primary" onClick={() => createPage(null)}>
@@ -1006,18 +1197,6 @@ export default function App() {
             )
           )}
         </div>
-        {secretsOpen && (
-          <Suspense fallback={null}>
-            <SecretsPanel
-              onOpenPage={(p) => {
-                setSecretsOpen(false);
-                navigate(p);
-              }}
-              onClose={() => setSecretsOpen(false)}
-              onError={showError}
-            />
-          </Suspense>
-        )}
         {inboxOpen && (
           <Suspense fallback={null}>
             <InboxSettings
@@ -1046,7 +1225,7 @@ export default function App() {
           </Suspense>
         )}
       </main>
-      {searchOpen && <Search onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
+      {searchOpen && <Search hideSecret={!showSecretNotes} onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={reloadFresh} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
@@ -1229,5 +1408,36 @@ function PageTitle({ title, autoFocus, onCommit, onEnter }) {
         }
       }}
     />
+  );
+}
+
+// A locked secret note: only its title shows until you unlock it.
+function SecretGate({ onUnlock }) {
+  const [busy, setBusy] = useState(false);
+  const unlock = async () => {
+    setBusy(true);
+    try {
+      await onUnlock();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="secret-gate">
+      <div className="secret-gate-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+      </div>
+      <p>This is a secret note. Its text is encrypted.</p>
+      {secretsAvailable ? (
+        <button className="btn primary" onClick={unlock} disabled={busy} autoFocus>
+          {busy ? 'Unlocking…' : 'Unlock with Touch ID'}
+        </button>
+      ) : (
+        <p className="muted">Open it in the Local Notes desktop app.</p>
+      )}
+    </div>
   );
 }
