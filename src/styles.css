@@ -196,11 +196,28 @@ input, textarea { font: inherit; color: inherit; }
 .ln-editor .toggle-chevron:hover { background: var(--hover); color: var(--text); }
 .ln-editor .toggle-chevron svg { transition: transform 0.12s ease; }
 .ln-editor .toggle.open > .toggle-chevron svg { transform: rotate(90deg); }
-.ln-editor .toggle-content { flex: 1; min-width: 0; }
+.ln-editor .toggle-main { flex: 1; min-width: 0; position: relative; }
+.ln-editor .toggle-content { min-width: 0; }
 .ln-editor .toggle-summary { padding: 3px 2px; min-height: 1.5em; font-weight: 500; }
 .ln-editor .toggle-body { padding-left: 2px; }
 .ln-editor .toggle-body > * { margin: 2px 0; }
-.ln-editor .toggle:not(.open) > .toggle-content > .toggle-body { display: none; }
+.ln-editor .toggle:not(.open) > .toggle-main > .toggle-content > .toggle-body { display: none; }
+/* Closed: a soft card with the start of the hidden content, faded, and how much more there is. */
+.ln-editor .toggle:not(.open) { background: var(--hover); border-radius: 6px; padding: 1px 8px 3px 2px; margin: 4px 0; }
+.ln-editor .toggle:not(.open) > .toggle-chevron { color: var(--text); }
+.ln-editor .toggle-preview { display: none; }
+.ln-editor .toggle:not(.open) > .toggle-main > .toggle-preview {
+  display: flex; align-items: baseline; gap: 8px; padding: 0 2px 2px; color: var(--muted); cursor: pointer; user-select: none;
+}
+.ln-editor .toggle-preview-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ln-editor .toggle-preview-text::after { content: ' …'; }
+.ln-editor .toggle-preview-more { flex: 0 0 auto; font-size: 12px; color: var(--faint); }
+.ln-editor .toggle-preview:hover .toggle-preview-text { color: var(--text); }
+/* No title: the preview sits on the title line itself. */
+.ln-editor .toggle.untitled:not(.open) > .toggle-main > .toggle-preview { position: absolute; top: 3px; left: 0; right: 0; padding: 0 2px; }
+.ln-editor .toggle.untitled:not(.open) .toggle-summary.is-empty::before { content: none; }
+/* No title and open: the content starts on the arrow's line (no empty title line above it). */
+.ln-editor .toggle.untitled.open > .toggle-main > .toggle-content > .toggle-summary { height: 0; min-height: 0; padding: 0; overflow: hidden; }
 .ln-editor blockquote { border-left: 3px solid currentColor; padding: 0 0 0 14px; margin: 6px 0; }
 .ln-editor hr { border: 0; border-top: 1px solid var(--border-strong); margin: 14px 0; }
 .ln-editor hr.ProseMirror-selectednode { border-top-color: var(--accent); }
@@ -1109,3 +1126,35 @@ body.resizing-terminal .terminal-host { pointer-events: none; }
 .find-bar button:disabled { opacity: 0.35; }
 .ln-editor .find-hit { background: rgba(255, 212, 0, 0.35); border-radius: 2px; }
 .ln-editor .find-hit.current { background: rgba(255, 150, 0, 0.6); box-shadow: 0 0 0 1px rgba(255, 150, 0, 0.6); }
+
+/* ---------- export (top bar) ---------- */
+.export-menu { position: relative; flex: 0 0 auto; }
+.export-menu .topbar-icon.busy { opacity: 0.5; cursor: progress; }
+.export-pop {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 70; width: 250px; padding: 6px;
+  background: var(--popover); box-shadow: var(--shadow); border-radius: 10px; display: flex; flex-direction: column;
+}
+.export-label { font-size: 12px; color: var(--faint); padding: 4px 8px 6px; }
+.export-pop button { display: flex; align-items: baseline; gap: 10px; padding: 7px 8px; border-radius: 6px; text-align: left; color: var(--text); }
+.export-pop button:hover { background: var(--hover); }
+.export-ext { font-weight: 600; font-size: 13px; width: 38px; flex: 0 0 auto; }
+.export-desc { font-size: 13px; color: var(--muted); }
+
+/* A note that lives somewhere else (pinned from another vault, or a loose file): a small, quiet
+   arrow tag. Clear on a glance, not loud. */
+.tree-elsewhere { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--faint); }
+.tree-elsewhere svg { flex: 0 0 auto; }
+.pinned-row.elsewhere .tree-title { flex: 0 1 auto; }
+.crumb-elsewhere { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; font-size: 12px; color: var(--muted); background: var(--hover); cursor: default; max-width: 200px; }
+.crumb-elsewhere-where { overflow: hidden; text-overflow: ellipsis; }
+.crumbs .crumb:not(a):hover { background: none; }
+.app.single-file .sidebar { display: none; }
+
+/* "Delete folder?" — delete everything, or just the folder (contents move up a level). */
+.modal.folder-ask { width: 600px; }
+.modal.folder-ask h2 { margin: 0 0 8px; font-size: 18px; }
+.modal.folder-ask p { margin: 0 0 18px; font-size: 14px; line-height: 1.5; }
+.folder-ask-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.folder-ask-actions .btn { white-space: nowrap; }
+.btn.danger { color: #c0392b; border-color: color-mix(in srgb, #c0392b 45%, transparent); }
+.btn.danger:hover { background: color-mix(in srgb, #c0392b 10%, transparent); }

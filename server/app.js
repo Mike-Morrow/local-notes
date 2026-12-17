@@ -3,11 +3,12 @@
 // It only listens on loopback and rejects requests from other hosts/origins.
 
 import express from 'express';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { Vault, HttpError } from './vault.js';
+import { Vault, SingleFileVault, HttpError } from './vault.js';
 import { History } from './history.js';
 import { Comments } from './comments.js';
 import { isSecretBody } from './secretNote.js';
@@ -41,7 +42,9 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   }
   async function saveConfig(c) {
     await fs.mkdir(CONFIG_DIR, { recursive: true });
-    await fs.writeFile(CONFIG_FILE, JSON.stringify(c, null, 2));
+    const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(c, null, 2));
+    await fs.rename(tmp, CONFIG_FILE);
   }
 
 
@@ -52,44 +55,87 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   // it (`origin`), so other tabs can follow along and the originating tab can ignore it.
   let changeSeq = 0;
   const changeLog = []; // [{ seq, origin, paths, moves: [{ from, to, prefix }], deleted: [{ path, prefix }], tree }]
-  function broadcast(msg) {
+  // Each event belongs to one vault (several can be open, one per window).
+  function broadcast(root, paths) {
     changeSeq++;
-    if (msg.type === 'change') {
-      changeLog.push({ seq: changeSeq, origin: null, paths: msg.paths, moves: [], deleted: [], comments: [], tree: true });
-      if (changeLog.length > 500) changeLog.shift();
-    }
+    changeLog.push({ seq: changeSeq, vault: root, origin: null, paths, moves: [], deleted: [], comments: [], tree: true });
+    if (changeLog.length > 500) changeLog.shift();
   }
   function notify(req, { paths = [], moves = [], deleted = [], comments = [], tree = false }) {
     changeSeq++;
-    changeLog.push({ seq: changeSeq, origin: req.get('x-client-id') || null, paths: paths.filter(Boolean), moves, deleted, comments, tree });
+    changeLog.push({ seq: changeSeq, vault: V().root, origin: req.get('x-client-id') || null, paths: paths.filter(Boolean), moves, deleted, comments, tree });
     if (changeLog.length > 500) changeLog.shift();
   }
 
-  async function mountVault(dir, { create = false } = {}) {
+  // ---- open vaults ----
+  // Each window works in its own vault (it sends X-Vault), or on one loose file (X-File). Vaults stay
+  // open once used, so switching back is instant and pins from other vaults can be edited anywhere.
+  const vaults = new Map(); // folder → Vault
+  const singles = new Map(); // file → SingleFileVault
+  const current = new AsyncLocalStorage(); // { vault } for the request being handled
+
+  function watchFor(root) {
+    return (paths) => {
+      broadcast(root, paths);
+      vaults.get(root)?.history?.schedule(); // edits made outside the app (Obsidian, Claude Code…) count too
+    };
+  }
+  async function openFolder(dir, { create = false } = {}) {
     if (!dir) throw new HttpError(400, 'No folder given');
     const abs = path.resolve(expandHome(dir));
+    if (vaults.has(abs)) return vaults.get(abs);
     if (create) await fs.mkdir(abs, { recursive: true });
     if (!(await isDir(abs))) throw new HttpError(400, `Not a folder: ${abs}`);
-    if (vault) {
-      await vault.history?.close();
-      vault.close();
-    }
-    vault = new Vault(abs, (paths) => {
-      broadcast({ type: 'change', paths });
-      vault?.history?.schedule(); // edits made outside the app (Obsidian, Claude Code…) count too
-    });
-    const moved = await vault.migrateLegacy().catch((e) => {
+    if (vaults.has(abs)) return vaults.get(abs);
+    const v = new Vault(abs, watchFor(abs));
+    vaults.set(abs, v);
+    const moved = await v.migrateLegacy().catch((e) => {
       console.warn('[local-notes] could not reorganize pages:', e.message);
       return 0;
     });
     if (moved) console.log(`[local-notes] moved ${moved} page(s) inside their folders`);
-    vault.history = new History(abs, { baseDir: path.join(CONFIG_DIR, 'history') });
-    vault.comments = new Comments(vault);
-    vault.history.snapshot('Opened').catch((e) => console.warn('[local-notes] history snapshot failed:', e.message));
-    config.lastVault = abs;
-    config.recent = [abs, ...(config.recent || []).filter((p) => p !== abs)].slice(0, 8);
+    v.history = new History(abs, { baseDir: path.join(CONFIG_DIR, 'history') });
+    v.comments = new Comments(v);
+    v.history.snapshot('Opened').catch((e) => console.warn('[local-notes] history snapshot failed:', e.message));
+    return v;
+  }
+  async function openSingle(file) {
+    const abs = path.resolve(expandHome(file));
+    if (singles.has(abs)) return singles.get(abs);
+    if (!/\.md$/i.test(abs) || !(await fs.stat(abs).catch(() => null))?.isFile()) throw new HttpError(404, `Can't find ${abs}`);
+    const v = new SingleFileVault(abs, (paths) => broadcast(`file:${abs}`, paths));
+    v.key = `file:${abs}`;
+    v.comments = new Comments(v);
+    singles.set(abs, v);
+    return v;
+  }
+  const keyOf = (v) => v.key || v.root;
+
+  // The vault a Markdown file belongs to: an open or recently used vault that contains it, or else
+  // the file on its own. → { vault, rel }
+  async function vaultForFile(file) {
+    const abs = path.resolve(expandHome(file));
+    const roots = [...new Set([...vaults.keys(), ...(config.recent || [])])]
+      .filter((r) => abs.startsWith(r + path.sep))
+      .sort((a, b) => b.length - a.length);
+    for (const r of roots) {
+      if (!(await isDir(r))) continue;
+      const v = await openFolder(r);
+      return { vault: v, rel: v.rel(abs) };
+    }
+    const v = await openSingle(abs);
+    return { vault: v, rel: v.file };
+  }
+
+  // A vault was chosen in a window: remember it as the one new windows start in.
+  async function noteUsed(root) {
+    config.lastVault = root;
+    config.recent = [root, ...(config.recent || []).filter((p) => p !== root)].slice(0, 8);
     await saveConfig(config);
-    return vault;
+  }
+  async function defaultVault() {
+    if (config.lastVault && (await isDir(config.lastVault))) return openFolder(config.lastVault);
+    return null;
   }
 
   const app = express();
@@ -107,9 +153,38 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   });
   app.use(express.json({ limit: '25mb' }));
   // Any change made through the app (save, rename, delete…) schedules a history snapshot.
-  app.use('/api', (req, res, next) => {
-    if (req.method !== 'GET') res.on('finish', () => res.statusCode < 400 && vault?.history?.schedule());
-    next();
+  // Which vault this request is about: the window's (X-Vault / X-File, or ?lnv= / ?lnf= for pictures),
+  // or — for a page in another vault, like a pinned note — the vault that page lives in (given by
+  // its full path). Any change made through the app (save, rename, delete…) schedules a history snapshot.
+  const EXTERNAL_BLOCKED = /^\/(page\/(rename|secret|append|unappend)|restore|folder)/;
+  app.use(['/api', '/vault-file'], async (req, res, next) => {
+    try {
+      // (Headers carry paths URI-encoded, since they may hold any character.)
+      const hdr = (n) => (req.get(n) ? decodeURIComponent(req.get(n)) : null);
+      const file = hdr('x-file') || req.query.lnf;
+      const root = hdr('x-vault') || req.query.lnv;
+      let v = file ? await openSingle(String(file)) : root ? await openFolder(String(root)) : await defaultVault();
+      const p = req.query.path ?? req.body?.path ?? hdr('x-page');
+      if (v && typeof p === 'string' && p.startsWith('/') && /\.md$/i.test(p)) {
+        if (EXTERNAL_BLOCKED.test(req.path) || (req.method === 'DELETE' && req.path === '/page')) {
+          throw new HttpError(409, 'This note lives in another vault. Open that vault to rename, move or delete it.');
+        }
+        const ext = await vaultForFile(p);
+        v = ext.vault;
+        if (req.query.path != null) req.query.path = ext.rel;
+        else if (req.body?.path != null) req.body.path = ext.rel;
+        // Answers name the page by its full path again; files saved for it (pictures) too.
+        const json = res.json.bind(res);
+        res.json = (data) => {
+          if (data && typeof data.path === 'string' && !data.path.startsWith('/')) data = { ...data, path: path.join(v.root, data.path) };
+          return json(data);
+        };
+      }
+      if (v?.history && req.method !== 'GET' && req.path !== '/last-page') res.on('finish', () => res.statusCode < 400 && v.history.schedule());
+      current.run({ vault: v }, next);
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
   });
 
   const h = (fn) => async (req, res) => {
@@ -122,9 +197,11 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     }
   };
   const V = () => {
-    if (!vault) throw new HttpError(409, 'No vault is open');
-    return vault;
+    const v = current.getStore()?.vault;
+    if (!v) throw new HttpError(409, 'No vault is open');
+    return v;
   };
+  const cur = () => current.getStore()?.vault || null;
 
   // ---- vaults ----
   // ---- preferences (appearance) shared by the browser and desktop versions ----
@@ -141,8 +218,28 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   );
 
   app.get('/api/vault', (req, res) => {
-    res.json({ vault: vault ? { path: vault.root, name: vault.name } : null });
+    const v = cur();
+    if (!v) return res.json({ vault: null });
+    res.json({
+      vault: v.single
+        ? { path: v.root, name: v.name, single: true, file: path.join(v.root, v.file), lastPage: v.file }
+        : { path: v.root, name: v.name, lastPage: config.lastPages?.[v.root] || null },
+    });
   });
+  // The page (or folder) open last in each vault, so the app reopens where you left off.
+  app.put(
+    '/api/last-page',
+    h(async (req, res) => {
+      const route = req.body?.route;
+      const vault = cur();
+      if (!vault || vault.single || typeof route !== 'string' || !route || route.length > 2000) return res.json({ ok: false });
+      if (config.lastPages?.[vault.root] !== route) {
+        config.lastPages = { ...(config.lastPages || {}), [vault.root]: route };
+        await saveConfig(config);
+      }
+      res.json({ ok: true });
+    }),
+  );
 
   app.get(
     '/api/vaults/recent',
@@ -167,8 +264,9 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.post(
     '/api/vault/open',
     h(async (req, res) => {
-      const v = await mountVault(req.body.path, { create: !!req.body.create });
-      broadcast({ type: 'vault' });
+      // Only the window that asked switches (it reloads itself on the new vault).
+      const v = await openFolder(req.body.path, { create: !!req.body.create });
+      await noteUsed(v.root);
       res.json({ vault: { path: v.root, name: v.name } });
     }),
   );
@@ -231,7 +329,22 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.get('/api/history/version', h(async (req, res) => res.json({ body: await V().history.versionBody(req.query.v) })));
   app.post('/api/history/snapshot', h(async (req, res) => res.json({ commit: await V().history?.snapshot() })));
 
-  app.get('/api/tree', h(async (req, res) => res.json(await V().tree())));
+  app.get(
+    '/api/tree',
+    h(async (req, res) => {
+      const t = await V().tree();
+      // Pinned notes from other vaults: their title and where they live, for the sidebar.
+      const elsewhere = {};
+      for (const p of t.pins || []) {
+        if (!p.startsWith('/')) continue;
+        try {
+          const { vault: v, rel } = await vaultForFile(p);
+          elsewhere[p] = { title: path.basename(p, path.extname(p)), vault: v.single ? null : v.name, vaultPath: v.single ? null : v.root, secret: await v.isSecretPage(rel) };
+        } catch {}
+      }
+      res.json({ ...t, elsewhere });
+    }),
+  );
   app.get('/api/page', h(async (req, res) => res.json(await V().readPage(req.query.path))));
   app.put(
     '/api/page',
@@ -334,8 +447,26 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   app.delete(
     '/api/folder',
     h(async (req, res) => {
+      // keep=1: delete just the folder; what was in it moves up a level.
+      if (req.query.keep === '1') {
+        const r = await V().dissolveFolder(req.query.path);
+        const moves = r.moves.map((m) => (m.dir ? { from: `${m.from}/`, to: `${m.to}/`, prefix: true } : { from: m.from, to: m.to }));
+        notify(req, { paths: r.touched, moves, tree: true });
+        return res.json({ ok: true, ...r });
+      }
       const r = await V().deleteFolder(req.query.path);
       notify(req, { deleted: [{ path: `${req.query.path}/`, prefix: true }], tree: true });
+      res.json({ ok: true, ...r });
+    }),
+  );
+
+  app.post(
+    '/api/folder/undissolve',
+    h(async (req, res) => {
+      const { path: dir, moves } = req.body || {};
+      const r = await V().undissolveFolder(dir, moves);
+      const back = (moves || []).map((m) => (m.dir ? { from: `${m.to}/`, to: `${m.from}/`, prefix: true } : { from: m.to, to: m.from }));
+      notify(req, { paths: r.touched, moves: back, tree: true });
       res.json({ ok: true, ...r });
     }),
   );
@@ -374,9 +505,17 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   );
 
   app.use('/vault-file', async (req, res) => {
-    if (!vault) return res.status(404).end();
     try {
-      const rel = decodeURIComponent(req.path.slice(1));
+      let vault = cur();
+      let rel = decodeURIComponent(req.path.slice(1));
+      // A picture in a note from another vault is addressed by its full path.
+      if (rel.startsWith('/')) {
+        const abs = path.resolve(rel);
+        vault = [...vaults.values(), ...singles.values()].find((v) => abs.startsWith(v.root + path.sep));
+        if (!vault) return res.status(404).end();
+        rel = vault.rel(abs);
+      }
+      if (!vault) return res.status(404).end();
       const abs = vault.abs(rel);
       // An image that was just removed from a page (and is being shown again, e.g. after undo).
       if (!(await vault.exists(abs))) await vault.restoreFromPen(rel);
@@ -394,8 +533,24 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
     const client = req.query.client || null;
     const oldest = changeLog.length ? changeLog[0].seq - 1 : changeSeq;
     const known = Number.isFinite(since) && since <= changeSeq && since >= oldest;
-    const events = known ? changeLog.filter((c) => c.seq > since && (!client || c.origin !== client)) : [];
-    res.json({ seq: changeSeq, events, reset: !known, vault: vault ? vault.root : null });
+    const v = cur();
+    const key = v ? keyOf(v) : null;
+    let events = known ? changeLog.filter((c) => c.seq > since && c.vault === key && (!client || c.origin !== client)) : [];
+    // The open page lives in another vault (a pinned note): pass on changes to it, by its full path.
+    const watch = typeof req.query.watch === 'string' && req.query.watch.startsWith('/') ? path.resolve(req.query.watch) : null;
+    if (known && watch) {
+      const other = [...vaults.values(), ...singles.values()].find((o) => watch.startsWith(o.root + path.sep) && keyOf(o) !== key);
+      const rel = other?.rel(watch);
+      if (other) {
+        for (const c of changeLog) {
+          if (c.seq > since && c.vault === keyOf(other) && c.origin !== client && c.paths.includes(rel)) {
+            events.push({ ...c, paths: [watch], moves: [], deleted: [], comments: c.comments.includes(rel) ? [watch] : [], tree: false });
+          }
+        }
+        events.sort((a, b) => a.seq - b.seq);
+      }
+    }
+    res.json({ seq: changeSeq, events, reset: !known, vault: v ? (v.single ? `file:${path.join(v.root, v.file)}` : v.root) : null });
   });
 
   // ---- web app ----
@@ -406,11 +561,10 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
 
 
   let config = await loadConfig();
-  let vault = null;
 
   try {
-    if (vaultArg) await mountVault(vaultArg, { create: createVault });
-    else if (config.lastVault && (await isDir(config.lastVault))) await mountVault(config.lastVault);
+    if (vaultArg) await noteUsed((await openFolder(vaultArg, { create: createVault })).root);
+    else await defaultVault();
   } catch (e) {
     console.error(`[local-notes] could not open vault: ${e.message}`);
   }
@@ -428,7 +582,7 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
       servers.push(server);
     } catch (e) {
       if (i === 0) {
-        vault?.close();
+        for (const v of [...vaults.values(), ...singles.values()]) v.close();
         throw e;
       }
     }
@@ -437,10 +591,21 @@ export async function startServer({ port = 4747, hosts = ['127.0.0.1', '::1'], v
   return {
     port: actualPort,
     url: `http://${hosts[0] === '::1' ? '[::1]' : hosts[0] === '127.0.0.1' ? 'localhost' : hosts[0]}:${actualPort}`,
-    vault: () => (vault ? vault.root : null),
+    // Which recent or open vault holds this file: { root, rel }, or null for a loose file.
+    locate: async (file) => {
+      const abs = path.resolve(file);
+      const roots = [...new Set([...vaults.keys(), ...(config.recent || [])])].filter((r) => abs.startsWith(r + path.sep)).sort((a, b) => b.length - a.length);
+      for (const r of roots) if (await isDir(r)) return { root: r, rel: path.relative(r, abs).split(path.sep).join('/') };
+      return null;
+    },
+    // The vault new windows start in (the one used last).
+    vault: () => (config.lastVault && vaults.has(config.lastVault) ? config.lastVault : null),
     close: async () => {
-      await vault?.history?.close();
-      vault?.close();
+      for (const v of vaults.values()) {
+        await v.history?.close();
+        v.close();
+      }
+      for (const v of singles.values()) v.close();
       await Promise.all(servers.map((s) => new Promise((r) => s.close(() => r()))));
     },
   };

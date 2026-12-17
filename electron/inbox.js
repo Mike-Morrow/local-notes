@@ -4,7 +4,8 @@
 // Fastmail holds the emails until this app runs. On launch, and instantly while it's running
 // (Fastmail pushes a notice when mail arrives), the app fetches new emails sent to your alias from
 // your own addresses, appends them to the page, then files each email in an "Imported" folder
-// (or just marks it read). Everything the user sets is in ~/.local-notes/inbox.json; the API token
+// (or just marks it read). Pictures and text-file attachments come in too; other files are only
+// named. Everything the user sets is in ~/.local-notes/inbox.json; the API token
 // alone is kept encrypted by the macOS Keychain.
 //
 // Things going wrong are expected and handled quietly where possible:
@@ -19,7 +20,8 @@ import { app, BrowserWindow, ipcMain, Notification, powerMonitor, safeStorage } 
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { buildFile, sanitizeTitle, splitFrontMatter } from '../server/vault.js';
+import { execFile } from 'node:child_process';
+import { ATTACHMENTS, buildFile, sanitizeTitle, splitFrontMatter } from '../server/vault.js';
 
 const DIR = path.join(os.homedir(), '.local-notes');
 const SETTINGS_FILE = path.join(DIR, 'inbox.json');
@@ -185,7 +187,7 @@ async function getSession(token) {
   const s = await jfetch(SESSION_URL, { token });
   const accountId = s?.primaryAccounts?.[MAIL];
   if (!accountId || !s.apiUrl) throw new SetupError("This API token doesn't have access to Mail. Create a new token with Mail access.");
-  session = { token, at: Date.now(), accountId, apiUrl: s.apiUrl, eventSourceUrl: s.eventSourceUrl, username: s.username || null };
+  session = { token, at: Date.now(), accountId, apiUrl: s.apiUrl, eventSourceUrl: s.eventSourceUrl, downloadUrl: s.downloadUrl, username: s.username || null };
   return session;
 }
 
@@ -296,14 +298,178 @@ function stamp(iso) {
   return `${date} · ${time}`;
 }
 
-export function entryFor(email) {
+// files: what bringInFiles made of the attachments.
+export function entryFor(email, files = {}) {
   const subject = String(email.subject || '').replace(/\s+/g, ' ').trim();
-  const body = cleanText(bodyOf(email));
-  const files = (email.attachments || []).map((a) => a.name).filter(Boolean);
+  let body = cleanText(bodyOf(email));
+  let texts = files.texts || [];
+  // Texts sent from a phone to an email address (MMS) carry the message as "text_0.txt".
+  const mms = texts.filter((t) => /^text_\d+\.txt$/i.test(t.name));
+  // The carrier's own filler ("This picture message… was sent using Multimedia Messaging Service") isn't the message.
+  if (mms.length && /sent using Multimedia Messaging Service/i.test(body)) body = '';
+  if (!body && mms.length) {
+    body = mms.map((t) => t.text.replace(/([^\n])\n(?=[^\n])/g, '$1  \n')).join('\n\n');
+    texts = texts.filter((t) => !mms.includes(t));
+  }
   const lines = [`**${stamp(email.sentAt || email.receivedAt)}**${subject ? ` — ${subject}` : ''}`];
   if (body) lines.push('', body);
-  if (files.length) lines.push('', `📎 ${files.join(', ')} _(attachments stay in the email in Fastmail)_`);
+  const images = files.images || [];
+  // One picture at a comfortable size; several sit side by side in a row.
+  if (images.length === 1) lines.push('', `![|480](${images[0]})`);
+  else if (images.length) lines.push('', images.map((src) => `![](${src})`).join(' '));
+  for (const t of texts) {
+    lines.push('', `📄 **${t.name}**`, '');
+    const plain = (x) => x.replace(/([^\n])\n(?=[^\n])/g, '$1  \n'); // keep a text file's line breaks
+    lines.push(/\.(md|markdown)$/i.test(t.name) ? t.text : /\.(txt|text)$/i.test(t.name) || !t.name.includes('.') ? plain(t.text) : `\`\`\`\n${t.text.replace(/`{3,}/g, '``')}\n\`\`\``);
+  }
+  const left = files.other ?? (email.attachments || []).map((a) => a.name).filter(Boolean);
+  if (left.length) lines.push('', `📎 ${left.join(', ')} _(left in the email in Fastmail)_`);
   return lines.join('\n');
+}
+
+// ---------- attachments ----------
+// Pictures and text files come into the vault (pictures in the attachments folder, text right in
+// the entry). Anything else stays in the email and is just named.
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
+const TEXT_FILE = /\.(txt|text|md|markdown|csv|tsv|json|log|ya?ml)$/i;
+const TEXT_TYPE = /^text\/(plain|markdown|x-markdown|csv|tab-separated-values)\b/i;
+const MAX_FILE = 30 * 1024 * 1024;
+const isImagePart = (p) => /^image\/(?!svg)/i.test(p.type || '') || IMAGE_FILE.test(p.name || '');
+const isTextFile = (p) => TEXT_TYPE.test(p.type || '') || TEXT_FILE.test(p.name || '');
+const savedBlobs = new Map(); // blobId → vault path, so an email tried again doesn't save its pictures twice
+
+async function download(s, part) {
+  if (!s.downloadUrl) throw new Error('no download address');
+  const enc = encodeURIComponent;
+  const url = s.downloadUrl
+    .replace('{accountId}', enc(s.accountId))
+    .replace('{blobId}', enc(part.blobId))
+    .replace('{name}', enc(part.name || 'file'))
+    .replace('{type}', enc(part.type || 'application/octet-stream'));
+  let res;
+  try {
+    res = await fetch(url, { headers: { Authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(120_000) });
+  } catch {
+    throw new NetError("Can't reach Fastmail. Will try again shortly.");
+  }
+  if (res.status === 401 || res.status === 403) throw new AuthError('Fastmail no longer accepts the API token (it may have expired or been revoked). Paste a new one.');
+  if (res.status === 429 || res.status >= 500) throw new NetError(`Fastmail is busy right now (${res.status}). Will try again shortly.`);
+  if (!res.ok) throw new Error(`download failed (${res.status})`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+// iPhone photos can arrive as HEIC, which the editor can't show: turn them into JPEGs (macOS sips).
+async function heicToJpeg(buf) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ln-inbox-'));
+  try {
+    const src = path.join(dir, 'in.heic');
+    const out = path.join(dir, 'out.jpg');
+    await fs.writeFile(src, buf);
+    await new Promise((resolve, reject) => execFile('/usr/bin/sips', ['-s', 'format', 'jpeg', src, '--out', out], { timeout: 60_000 }, (e) => (e ? reject(e) : resolve())));
+    return await fs.readFile(out);
+  } finally {
+    fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+const TYPE_EXT = { jpeg: 'jpg', pjpeg: 'jpg', png: 'png', gif: 'gif', webp: 'webp', bmp: 'bmp', avif: 'avif', heic: 'heic', heif: 'heif', 'heic-sequence': 'heic', 'heif-sequence': 'heif' };
+
+async function saveImage(root, name, type, buf) {
+  const fromType = TYPE_EXT[String(type || '').toLowerCase().replace(/^image\//, '').split(';')[0].trim()];
+  let ext = (path.extname(name).slice(1) || fromType || 'jpg').toLowerCase();
+  if (ext === 'heic' || ext === 'heif') {
+    try {
+      buf = await heicToJpeg(buf);
+      ext = 'jpg';
+    } catch (e) {
+      console.warn('[inbox] could not convert a HEIC picture:', e.message);
+    }
+  }
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const fallback = `Email image ${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+  const raw = path.basename(name || '', path.extname(name || ''));
+  const stem = (!/^(image|attachment|file)$/i.test(raw) && sanitizeTitle(raw)) || fallback;
+  let file = `${stem}.${ext}`;
+  for (let n = 1; await exists(path.join(root, ATTACHMENTS, file)); n++) file = `${stem} ${n}.${ext}`;
+  await writeAtomic(path.join(root, ATTACHMENTS, file), buf);
+  return `${ATTACHMENTS}/${file}`;
+}
+
+const mdPath = (p) => encodeURI(p).replace(/[()#?]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+export async function bringInFiles(s, root, email, pageDir = () => '') {
+  const out = { images: [], texts: [], other: [] };
+  // Pictures can sit in the body parts (shown inline) as well as in the attachments list.
+  const all = [...(email.attachments || []), ...(email.textBody || []), ...(email.htmlBody || [])];
+  const seenBlob = new Set();
+  const images = all.filter((p) => p.blobId && isImagePart(p) && !seenBlob.has(p.blobId) && seenBlob.add(p.blobId));
+  for (const part of images) {
+    const label = part.name || 'picture';
+    if (part.size > MAX_FILE) {
+      out.other.push(`${label} (too big to bring in)`);
+      continue;
+    }
+    try {
+      let rel = savedBlobs.get(part.blobId);
+      if (!rel) {
+        rel = await saveImage(root, part.name || '', part.type, await download(s, part));
+        savedBlobs.set(part.blobId, rel);
+      }
+      out.images.push(mdPath(path.posix.relative(await pageDir(), rel)));
+    } catch (e) {
+      if (e instanceof NetError || e instanceof AuthError) throw e;
+      out.other.push(`${label} (couldn't be downloaded)`);
+    }
+  }
+  for (const part of email.attachments || []) {
+    if (seenBlob.has(part.blobId)) continue;
+    const label = part.name || 'attachment';
+    if (!part.blobId || !isTextFile(part) || part.size > MAX_FILE) {
+      out.other.push(label);
+      continue;
+    }
+    try {
+      let text = (await download(s, part)).toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+      if (text.length > MAX_BODY) text = `${text.slice(0, MAX_BODY).trimEnd()}\n…(cut off — the full file is in Fastmail)`;
+      out.texts.push({ name: label, text: text || '_(empty file)_' });
+    } catch (e) {
+      if (e instanceof NetError || e instanceof AuthError) throw e;
+      out.other.push(`${label} (couldn't be downloaded)`);
+    }
+  }
+  return out;
+}
+
+// ---------- which emails to look at ----------
+
+// Ids of emails that may be for the inbox, oldest first. Fastmail's search ("sent to the alias")
+// can miss new mail for a while, especially mail with attachments, which takes longer to index.
+// So also go through recent mail directly and check the address here.
+async function candidateIds(s, boxes, alias, seen) {
+  const notIn = boxes.skip.length ? [{ inMailboxOtherThan: boxes.skip }] : [];
+  const sinceMs = Math.max(Date.now() - 14 * 86_400_000, (state.lastCheckAt ? Date.parse(state.lastCheckAt) : Date.now()) - 2 * 86_400_000);
+  const found = new Map(); // id → receivedAt
+  const collect = async (conditions) => {
+    for (let position = 0, round = 0; round < 10; round++) {
+      const r = await jmap(s, [
+        ['Email/query', { accountId: s.accountId, filter: { operator: 'AND', conditions }, sort: [{ property: 'receivedAt', isAscending: false }], position, limit: 200 }, 'q'],
+        ['Email/get', { accountId: s.accountId, '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['id', 'to', 'cc', 'receivedAt'] }, 'g'],
+      ]);
+      for (const e of r.g.list || []) {
+        if (seen.has(e.id)) continue;
+        if (![...(e.to || []), ...(e.cc || [])].some((a) => lower(a.email) === alias)) continue;
+        found.set(e.id, e.receivedAt || '');
+      }
+      const n = (r.q.ids || []).length;
+      if (n < 200) break;
+      position += n;
+    }
+  };
+  await collect([{ operator: 'OR', conditions: [{ to: alias }, { cc: alias }] }, ...notIn]);
+  await collect([{ after: new Date(sinceMs).toISOString().replace(/\.\d+Z$/, 'Z') }, ...notIn]);
+  return [...found].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map(([id]) => id);
 }
 
 // ---------- the page ----------
@@ -428,32 +594,23 @@ async function runCheck() {
   const boxes = await mailboxes(s);
   const alias = lower(settings.alias);
   const allowed = new Set(settings.senders.map(lower).filter(emailish));
-  const seen = new Set(state.ledger);
+  // Emails passed over because of who sent them are looked at again whenever the sender list changes.
+  const sendersKey = [...allowed].sort().join(',');
+  if (state.otherSenders?.key !== sendersKey) state.otherSenders = { key: sendersKey, ids: [] };
+  const seen = new Set([...state.ledger, ...state.otherSenders.ids]);
   const seenMsg = new Set(state.msgIds || []);
   let imported = 0;
-  let position = 0; // emails we leave where they are (skipped, or "mark read" mode) stay in the results
 
-  for (let round = 0; round < 20; round++) {
+  let dir = null; // the page's folder, for picture links (only looked up when an email has pictures)
+  const pageDir = async () => (dir ??= path.posix.dirname(await resolvePage(root)));
+  const ids = await candidateIds(s, boxes, alias, seen);
+  for (let i = 0; i < ids.length; i += 25) {
     const r = await jmap(s, [
-      [
-        'Email/query',
-        {
-          accountId: s.accountId,
-          filter: {
-            operator: 'AND',
-            conditions: [{ operator: 'OR', conditions: [{ to: alias }, { cc: alias }] }, ...(boxes.skip.length ? [{ inMailboxOtherThan: boxes.skip }] : [])],
-          },
-          sort: [{ property: 'receivedAt', isAscending: true }],
-          position,
-          limit: 50,
-        },
-        'q',
-      ],
       [
         'Email/get',
         {
           accountId: s.accountId,
-          '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+          ids: ids.slice(i, i + 25),
           // 'bodyValues' must be listed, or Fastmail leaves out the email's text.
           properties: ['id', 'subject', 'from', 'to', 'cc', 'sentAt', 'receivedAt', 'textBody', 'htmlBody', 'bodyValues', 'attachments', 'messageId', 'keywords', 'header:Authentication-Results:asText:all'],
           fetchTextBodyValues: true,
@@ -463,8 +620,7 @@ async function runCheck() {
         'g',
       ],
     ]);
-    const returned = r.g.list || [];
-    const emails = returned.filter((e) => !seen.has(e.id));
+    const emails = (r.g.list || []).filter((e) => !seen.has(e.id));
 
     const entries = [];
     const take = [];
@@ -485,7 +641,9 @@ async function runCheck() {
       }
       if (!allowed.has(from)) {
         noteSkipped(e, 'Not from one of your addresses');
-        remember(e.id);
+        // Not in the permanent ledger: if this sender is added later, the email comes in then.
+        state.otherSenders.ids.push(e.id);
+        if (state.otherSenders.ids.length > LEDGER_MAX) state.otherSenders.ids.splice(0, state.otherSenders.ids.length - LEDGER_MAX);
         continue;
       }
       if (!senderVerified(e['header:Authentication-Results:asText:all'])) {
@@ -494,11 +652,13 @@ async function runCheck() {
         continue;
       }
       try {
-        entries.push(entryFor(e));
+        const files = await bringInFiles(s, root, e, pageDir); // NetError → nothing added; tried again later
+        entries.push(entryFor(e, files));
         take.push(e.id);
         if (mid) seenMsg.add(mid);
         takeMsg.set(e.id, mid);
       } catch (err) {
+        if (err instanceof NetError || err instanceof AuthError) throw err;
         if (err instanceof MissingText) throw new Error("Fastmail didn't send the text of an email, so nothing was added.");
         noteSkipped(e, `Couldn't read it (${err.message})`);
         remember(e.id);
@@ -513,19 +673,13 @@ async function runCheck() {
       state.lastImportAt = new Date().toISOString();
       await persist();
       // File the emails away. If this fails, the ledger still stops them being added twice.
-      const moving = settings.afterImport === 'move' && boxes.imported;
-      const patch = moving ? { mailboxIds: { [boxes.imported]: true }, 'keywords/$seen': true } : { 'keywords/$seen': true };
-      const done = await jmap(s, [['Email/set', { accountId: s.accountId, update: Object.fromEntries(take.map((id) => [id, patch])) }, 'u']]).catch((e) => {
-        console.warn('[inbox] could not file imported emails:', e.message);
-        return null;
+      const patch = settings.afterImport === 'move' && boxes.imported ? { mailboxIds: { [boxes.imported]: true }, 'keywords/$seen': true } : { 'keywords/$seen': true };
+      await jmap(s, [['Email/set', { accountId: s.accountId, update: Object.fromEntries(take.map((id) => [id, patch])) }, 'u']]).catch((err) => {
+        console.warn('[inbox] could not file imported emails:', err.message);
       });
-      const left = moving ? Object.keys(done?.u?.updated || {}).length : 0;
-      position += returned.length - left;
     } else {
       await persist();
-      position += returned.length;
     }
-    if (returned.length < 50) break;
   }
 
   failures = 0;
@@ -662,6 +816,14 @@ export async function setupInbox({ isAppUrl, getVault }) {
   if ((state.ledgerVersion || 1) < 2) {
     if (settings.afterImport === 'move') state.ledger = [];
     state.ledgerVersion = 2;
+    await persist();
+  }
+  // Earlier builds put emails from unlisted senders in the ledger for good, so adding the sender
+  // later never brought them in. In "move" mode the Imported folder (and the Message-ID list) already
+  // stop repeats, so the ledger can start over.
+  if (state.ledgerVersion < 3) {
+    if (settings.afterImport === 'move') state.ledger = [];
+    state.ledgerVersion = 3;
     await persist();
   }
 

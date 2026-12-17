@@ -26,8 +26,8 @@ export default function VaultPicker({ current, onClose, onOpened }) {
 
   const open = async (path, create = false) => {
     try {
-      await api.openVault(path, create);
-      onOpened();
+      const r = await api.openVault(path, create);
+      onOpened(r.vault.path);
     } catch (e) {
       setError(e.message);
     }

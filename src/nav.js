@@ -11,7 +11,8 @@ export const folderHash = (path) => `${hashFor(path)}/`;
 export const isFolderRoute = (route) => !!route && route.endsWith('/');
 export const folderOfRoute = (route) => route.replace(/\/+$/, '');
 
-const absolute = (hash) => `${window.location.origin}${window.location.pathname}${hash}`;
+// (Keeps ?v=… so the new tab or window stays on this window's vault.)
+const absolute = (hash) => `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
 
 // A plain left click (no modifier keys) is handled by the app; anything else is left to the
 // browser so it can open a new tab or window.

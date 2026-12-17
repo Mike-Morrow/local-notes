@@ -235,9 +235,13 @@ export class Vault {
     await fs.writeFile(this.pinsAbs(), JSON.stringify(list, null, 2));
   }
 
+  // A pin is a page in this vault ("Work/Plan.md") or, for a note that lives in another vault
+  // (or anywhere else), its full path ("/Users/…/Other vault/Plan.md").
   async existingPins() {
     const out = [];
-    for (const p of await this.loadPins()) if (/\.md$/i.test(p) && (await this.exists(this.abs(p)))) out.push(p);
+    for (const p of await this.loadPins()) {
+      if (/\.md$/i.test(p) && (await this.exists(p.startsWith('/') ? p : this.abs(p)))) out.push(p);
+    }
     return out;
   }
 
@@ -245,9 +249,14 @@ export class Vault {
   async setPins(list) {
     if (!Array.isArray(list)) throw new HttpError(400, 'Expected a list of pages');
     const clean = [];
-    for (const p of list) {
-      if (typeof p !== 'string' || !/\.md$/i.test(p) || clean.includes(p)) continue;
-      if (await this.exists(this.pageAbs(p))) clean.push(p);
+    for (let p of list) {
+      if (typeof p !== 'string' || !/\.md$/i.test(p)) continue;
+      if (p.startsWith('/')) {
+        p = path.resolve(p);
+        if (p.startsWith(this.root + path.sep)) p = this.rel(p); // it's in this vault after all
+      }
+      if (clean.includes(p)) continue;
+      if (await this.exists(p.startsWith('/') ? p : this.pageAbs(p))) clean.push(p);
     }
     await this.savePins(clean);
     return clean;
@@ -409,7 +418,9 @@ export class Vault {
     if (base && !force && bodyVersion(oldBody) !== base && oldBody !== next) {
       throw new HttpError(409, 'This page was changed somewhere else');
     }
-    await this.writeAtomic(abs, buildFile(fm, next));
+    // A loose file (not in a vault) is saved exactly as written: no id or dates are added to it.
+    const text = this.single ? (fm == null ? next : `---\n${fm}\n---\n${next}`) : buildFile(fm, next);
+    await this.writeAtomic(abs, text);
     // A secret note's images and files are referenced inside its encrypted body, where we can't
     // see them, so never treat them as removed.
     if (isSecretBody(oldBody) || isSecretBody(next)) return { version: bodyVersion(next) };
@@ -707,6 +718,79 @@ export class Vault {
     return { trashed };
   }
 
+  // "Delete folder, keep contents": everything in the folder moves up one level, then the empty folder
+  // goes. Names already taken there get a number ("Notes 1.md"). Returns the moves, for undo.
+  async dissolveFolder(rel) {
+    const { clean: dir, abs } = await this.folderAbs(rel);
+    const parent = dirOf(dir);
+    const entries = (await fs.readdir(abs, { withFileTypes: true })).filter((e) => !e.name.startsWith('.'));
+    const moves = [];
+    const claimed = new Set();
+    for (const e of entries) {
+      const ext = e.isDirectory() ? '' : path.extname(e.name);
+      const stem = e.isDirectory() ? e.name : e.name.slice(0, e.name.length - ext.length);
+      let name = e.name;
+      for (let n = 1; claimed.has(name.toLowerCase()) || (await this.exists(this.abs(joinRel(parent, name)))); n++) name = `${stem} ${n}${ext}`;
+      claimed.add(name.toLowerCase());
+      moves.push({ from: joinRel(dir, e.name), to: joinRel(parent, name), dir: e.isDirectory() });
+    }
+    const touched = await this.applyMoves(moves);
+    // Only hidden things left (e.g. .DS_Store): the folder goes to the trash with them; otherwise it's just removed.
+    let trashed = null;
+    if ((await fs.readdir(abs)).length) {
+      await fs.mkdir(path.join(this.root, '.trash'), { recursive: true });
+      trashed = await this.uniqueTrashName(`${posix.basename(dir)} ${compactStamp()}`);
+      await this.move(abs, this.abs(trashed));
+    } else await fs.rmdir(abs);
+    return { moves, touched, trashed };
+  }
+
+  // Undo dissolveFolder: put the folder back and move everything into it again.
+  async undissolveFolder(dir, moves) {
+    if (!Array.isArray(moves)) throw new HttpError(400, 'Nothing to undo');
+    const clean = normRel(String(dir || ''));
+    if (!clean) throw new HttpError(400, 'Not a folder path');
+    await fs.mkdir(this.abs(clean), { recursive: true });
+    const back = moves
+      .filter((m) => m && typeof m.from === 'string' && typeof m.to === 'string' && m.from.startsWith(`${clean}/`))
+      .map((m) => ({ from: m.to, to: m.from, dir: !!m.dir }));
+    for (const m of back) if (await this.exists(this.abs(m.to))) throw new HttpError(409, `“${m.to}” already exists, so the folder can't be put back`);
+    return { touched: await this.applyMoves(back.filter((m) => fss.existsSync(this.abs(m.from)))) };
+  }
+
+  // Move pages/folders and keep everything pointing at them: [[links]] elsewhere, relative links and
+  // pictures inside moved pages, and pins. → the pages whose text changed.
+  async applyMoves(moves) {
+    for (const m of moves) await this.move(this.abs(m.from), this.abs(m.to));
+    const touched = new Set();
+    // Pages that moved to another folder: their relative links and pictures now start from there.
+    for (const m of moves) {
+      const pages = m.dir ? (await this.listMarkdown(m.to)) : /\.md$/i.test(m.to) ? [m.to] : [];
+      for (const rel of pages) {
+        const oldRel = m.dir ? m.from + rel.slice(m.to.length) : m.from;
+        const abs = this.abs(rel);
+        const text = await fs.readFile(abs, 'utf8');
+        const next = rebaseRelativeLinks(text, dirOf(oldRel), dirOf(rel));
+        if (next !== text) {
+          await this.writeAtomic(abs, next);
+          touched.add(rel);
+        }
+      }
+    }
+    for (const m of moves) {
+      const changed = m.dir ? await this.rewriteLinks(`${m.from}/\u0000.md`, `${m.to}/\u0000.md`, m.from, m.to) : /\.md$/i.test(m.to) ? await this.rewriteLinks(m.from, m.to, null, null) : [];
+      changed.forEach((r) => touched.add(r));
+    }
+    await this.remapPins((p) => {
+      for (const m of moves) {
+        if (p === m.from) return m.to;
+        if (m.dir && p.startsWith(`${m.from}/`)) return m.to + p.slice(m.from.length);
+      }
+      return p;
+    });
+    return [...touched];
+  }
+
   // ---- attachments ----
   async saveAttachment(buf, filename, mime) {
     if (!buf || !buf.length) throw new HttpError(400, 'Empty file');
@@ -812,7 +896,7 @@ export class Vault {
         await walkDirs(rel);
       }
     };
-    await walkDirs();
+    if (!this.single) await walkDirs(); // (a single-file window has no folders to find)
 
     for (const rel of await this.listMarkdown()) {
       const text = await this.readCached(rel);
@@ -936,6 +1020,64 @@ function searchableText(md) {
 }
 
 // Re-point relative Markdown links/images after a file moves from one folder to another.
+// A window showing one Markdown file that isn't in any vault (opened from Finder). The folder around
+// it isn't treated as a vault: only this file is listed and watched, and pages can't be added,
+// moved or deleted here. Pictures pasted into it go in an attachments folder beside it.
+export class SingleFileVault extends Vault {
+  constructor(file, onChange) {
+    super(path.dirname(file), onChange);
+    this.file = path.basename(file);
+    this.name = this.file.replace(/\.md$/i, '');
+    this.single = true;
+    this.startWatch();
+  }
+
+  startWatch() {
+    if (!this.file) return; // (the base constructor calls this before the file is known)
+    try {
+      this.watcher = fss.watch(this.root, (_ev, name) => {
+        if (String(name || '') !== this.file) return;
+        const t = this.selfWrites.get(this.file);
+        if (t && Date.now() - t < 2000) return;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.onChange?.([this.file]), 300);
+      });
+    } catch (e) {
+      console.warn('[local-notes] file watching unavailable:', e.message);
+    }
+  }
+
+  async purgePen() {}
+  // Never move pictures out of someone's folder (a repo's README images, say) when a link goes away.
+  async syncImages() {}
+  async listMarkdown() {
+    return [this.file];
+  }
+  async listImages() {
+    return [];
+  }
+
+  async tree() {
+    const st = await fs.stat(path.join(this.root, this.file)).catch(() => null);
+    const node = { type: 'page', title: this.name, path: this.file, children: [], t: st?.birthtimeMs || 0, m: st?.mtimeMs || 0 };
+    if (await this.isSecretPage(this.file)) node.secret = true;
+    return { pages: [node], files: [], pins: [] };
+  }
+
+  abs(rel) {
+    const p = super.abs(rel);
+    // Only this file (and the pictures beside it) belong to this window.
+    const r = this.rel(p);
+    if (/\.md$/i.test(r) && r !== this.file) throw new HttpError(400, 'This window only shows one file');
+    return p;
+  }
+}
+for (const m of ['createPage', 'createFolder', 'renamePage', 'deletePage', 'appendPage', 'unappendPage', 'renameFolder', 'deleteFolder', 'setPins', 'restoreFromTrash']) {
+  SingleFileVault.prototype[m] = async function () {
+    throw new HttpError(409, "This window shows a single file, so that isn't available here. Open a vault to organize pages.");
+  };
+}
+
 export function rebaseRelativeLinks(text, fromDir, toDir) {
   if (fromDir === toDir) return text;
   return text.replace(/(!?\[[^\]]*\]\()(<[^>]*>|[^)\s]+)/g, (m, open, target) => {

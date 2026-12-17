@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('localNotesNative', {
   setOnTop: (on) => ipcRenderer.invoke('win:on-top', !!on),
   // Native "choose folder" dialog; resolves to a path or null.
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  // Export the open page: asks where to save, then writes the PDF or HTML.
+  // Resolves to { ok, path } or { ok: false, error, cancelled }.
+  exportPage: (req) => ipcRenderer.invoke('export:page', req),
+  revealFile: (file) => ipcRenderer.invoke('export:reveal', file),
   // Secret notes: text is encrypted/decrypted in the desktop app; opening one asks for Touch ID or
   // your password. Each call resolves to { ok, ... } or { ok: false, error, cancelled }.
   secrets: {

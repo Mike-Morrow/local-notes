@@ -57,6 +57,8 @@ export class Comments {
       }
     };
     let id = read(fm);
+    // A loose file (not in a vault) is never rewritten just for comments: key them by its path.
+    if (!id && this.vault.single) id = `file-${crypto.createHash('sha1').update(abs).digest('hex').slice(0, 24)}`;
     if (!id) {
       const next = buildFile(fm, body, { touch: false });
       id = read(splitFrontMatter(next).fm);

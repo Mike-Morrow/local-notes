@@ -91,14 +91,14 @@ function kill(wcId) {
   if (pids.length) setTimeout(() => signalAll('SIGKILL'), 1500).unref?.();
 }
 
-export function setupTerminal({ getVault, isAppUrl, getBaseUrl }) {
+export function setupTerminal({ getVault, getSingleFile, isAppUrl, getBaseUrl }) {
   installCli();
   const fromApp = (e) => isAppUrl(e.senderFrame?.url || e.sender.getURL());
 
   // Start (or restart) this window's terminal for a page. `target` is vault-relative.
   ipcMain.handle('term:start', (e, { target, kind, title, cols, rows } = {}) => {
     if (!fromApp(e)) throw new Error('Not allowed');
-    const vault = getVault();
+    const vault = getVault(e.sender);
     if (!vault) throw new Error('No vault is open');
     const root = path.resolve(vault);
     let file = root;
@@ -119,6 +119,7 @@ export function setupTerminal({ getVault, isAppUrl, getBaseUrl }) {
       TERM_PROGRAM: 'LocalNotes',
       LANG: env.LANG || 'en_US.UTF-8',
       LOCAL_NOTES_VAULT: root,
+      LOCAL_NOTES_SINGLE: getSingleFile?.(e.sender) || '', // a window on one loose file (not a vault)
       LOCAL_NOTES_FILE: pageKind === 'none' ? '' : file,
       LOCAL_NOTES_PAGE: pageKind === 'none' ? '' : path.relative(root, file),
       LOCAL_NOTES_URL: getBaseUrl?.() || '',

@@ -1,4 +1,5 @@
 // Vault-relative, POSIX-style path helpers.
+import { targetQuery } from './api.js';
 export const dirname = (p) => {
   const i = p.lastIndexOf('/');
   return i < 0 ? '' : p.slice(0, i);
@@ -14,7 +15,8 @@ export function normalize(p) {
     if (s === '..') out.pop();
     else out.push(s);
   }
-  return out.join('/');
+  // A full path (a note from another vault) stays a full path.
+  return (p.startsWith('/') ? '/' : '') + out.join('/');
 }
 export const resolvePath = (dir, rel) => normalize(dir ? `${dir}/${rel}` : rel);
 
@@ -39,8 +41,9 @@ export const safeDecode = (s) => {
 
 export const isExternal = (src) => /^[a-z][a-z0-9+.-]*:/i.test(src);
 
+// (Says which vault the window is on, since an <img> can't send the headers other requests do.)
 export const fileUrl = (src) =>
-  isExternal(src) ? src : `/vault-file/${src.split('/').map(encodeURIComponent).join('/')}`;
+  isExternal(src) ? src : `/vault-file/${src.split('/').map(encodeURIComponent).join('/')}${targetQuery()}`;
 
 export const hashFor = (path) => `#/${path.split('/').map(encodeURIComponent).join('/')}`;
 export const pathFromHash = () => {

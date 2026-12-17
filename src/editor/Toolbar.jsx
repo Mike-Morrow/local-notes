@@ -1,9 +1,9 @@
 // Substack-style formatting toolbar, pinned under the top bar.
-// Every button mirrors an existing keyboard shortcut (shown in its tooltip).
+// Kept short on purpose: bold, italic, strikethrough, links, lists, checklists, dividers and toggles
+// are all keyboard shortcuts, Markdown typing (**, -, 1., [], ---) or the right-click menu instead.
 
 import { useEffect, useRef, useState } from 'react';
 import { bridge } from '../bridge.js';
-import { dirname } from '../paths.js';
 import { insertFiles, pickFiles } from './images.js';
 import { docToMarkdown, makeCtx } from '../markdown.js';
 
@@ -22,20 +22,12 @@ const I = {
   redo: svg(<><path d="M21 7v6h-6" /><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7" /></>),
   code: svg(<><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></>),
   comment: svg(<><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M13 9v6M10 12h6" /></>),
-  link: svg(<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
   quote: svg(<><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 0-1 1.03V20c0 1 0 1 1 1z" /><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" /></>),
-  bullet: svg(<><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h.01M3 12h.01M3 18h.01" /></>),
-  ordered: svg(<><path d="M10 6h11M10 12h11M10 18h11" /><path d="M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" /></>),
-  check: svg(<><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /><path d="M13 6h8M13 12h8M13 18h8" /></>),
   codeBlock: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="m10 9-3 3 3 3" /><path d="m14 15 3-3-3-3" /></>),
-  toggle: svg(<><path d="m4 6 3 3 3-3" /><path d="M13 7.5h8" /><path d="M7 14h14M7 19h10" opacity=".55" /></>),
-  divider: svg(<><path d="M3 12h18" /><path d="M8 6h8M8 18h8" opacity=".4" /></>),
-  image: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" /></>),
   table: svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18" /></>),
-  pageLink: svg(<><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M4 11V4a2 2 0 0 1 2-2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h7" /><path d="m10 18 3-3-3-3" /></>),
   media: svg(<><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></>),
-  copyMd: svg(<><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M4 16V5a2 2 0 0 1 2-2h11" /><path d="M11 18v-6l2 2.5 2-2.5v6" /></>),
-  copyPath: svg(<><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-8l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1z" /><path d="m10 16 4-6" /></>),
+  copy: svg(<><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M4 16V5a2 2 0 0 1 2-2h11" /></>),
+  info: svg(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.5h.01" /></>),
   done: svg(<path d="M20 6 9 17l-5-5" />),
   chevron: (
     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -179,7 +171,7 @@ function normalizeHref(raw) {
   return `https://${v}`;
 }
 
-function LinkButton({ editor }) {
+function LinkPopover({ editor }) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState('');
   const close = () => setOpen(false);
@@ -211,9 +203,9 @@ function LinkButton({ editor }) {
     close();
   };
 
+  // No toolbar button: ⌘K opens it (and pasting a URL over selected text makes a link).
   return (
-    <div className="tb-dropdown" ref={ref}>
-      <Btn icon={I.link} label="Link" shortcut={`${MOD}K`} active={editor.isActive('link') || open} onClick={() => (open ? close() : show())} />
+    <div className="tb-dropdown tb-anchor" ref={ref}>
       {open && (
         <form
           className="tb-popover"
@@ -254,102 +246,6 @@ function LinkButton({ editor }) {
             </button>
           )}
         </form>
-      )}
-    </div>
-  );
-}
-
-// Insert a link to another page: search your pages, or create a new sub-page.
-// With text selected, the selected text becomes the link's label.
-function PageLinkButton({ editor }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const [sel, setSel] = useState(0);
-  const close = () => setOpen(false);
-  const ref = useOutsideClose(open, close);
-  const listRef = useRef(null);
-
-  const query = q.trim().toLowerCase();
-  const pages = bridge.pages
-    .filter((p) => p.path !== bridge.currentPath && (!query || p.title.toLowerCase().includes(query) || p.path.toLowerCase().includes(query)))
-    .sort((a, b) => (query ? (b.title.toLowerCase().startsWith(query) ? 1 : 0) - (a.title.toLowerCase().startsWith(query) ? 1 : 0) : 0))
-    .slice(0, 50);
-  const items = [...pages.map((p) => ({ kind: 'page', ...p })), { kind: 'new', title: q.trim() || 'Untitled' }];
-  useEffect(() => setSel(0), [q]);
-  useEffect(() => {
-    listRef.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
-  }, [sel]);
-
-  const insert = (path) => {
-    const { from, to, empty } = editor.state.selection;
-    const label = empty ? null : editor.state.doc.textBetween(from, to, ' ').trim() || null;
-    editor
-      .chain()
-      .focus()
-      .insertContent([{ type: 'pageLink', attrs: { path, label } }, { type: 'text', text: ' ' }])
-      .run();
-  };
-  const choose = async (it) => {
-    close();
-    if (it.kind === 'page') return insert(it.path);
-    const path = await bridge.createSubpage({ title: it.title });
-    if (path) insert(path);
-  };
-
-  return (
-    <div className="tb-dropdown" ref={ref}>
-      <Btn
-        icon={I.pageLink}
-        label="Link to page"
-        shortcut="@"
-        active={open}
-        onClick={() => {
-          setQ('');
-          setOpen(!open);
-        }}
-      />
-      {open && (
-        <div className="tb-popover tb-pages">
-          <input
-            autoFocus
-            placeholder="Search pages…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSel((s) => Math.min(items.length - 1, s + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSel((s) => Math.max(0, s - 1));
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                choose(items[sel]);
-              } else if (e.key === 'Escape') {
-                close();
-                editor.commands.focus();
-              }
-            }}
-          />
-          <div className="tb-page-list" ref={listRef}>
-            {items.map((it, i) => (
-              <button
-                key={it.kind === 'page' ? it.path : '__new'}
-                className={`tb-page-item${i === sel ? ' active' : ''}${it.kind === 'new' ? ' new' : ''}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setSel(i)}
-                onClick={() => choose(it)}
-              >
-                <span className="tb-page-icon">{it.kind === 'page' ? '📄' : '+'}</span>
-                <span className="tb-page-text">
-                  <span className="tb-page-title">{it.kind === 'page' ? it.title : `New sub-page “${it.title}”`}</span>
-                  {it.kind === 'page' && dirname(it.path) && <span className="tb-page-path">{dirname(it.path)}</span>}
-                </span>
-              </button>
-            ))}
-            {!pages.length && query && <div className="tb-page-empty">No pages match “{q.trim()}”</div>}
-          </div>
-        </div>
       )}
     </div>
   );
@@ -434,21 +330,10 @@ export default function Toolbar({ editor, onError, secret = false }) {
         <StyleMenu editor={editor} />
       </Group>
       <Group label="Formatting">
-        <Btn icon={<b className="tb-glyph">B</b>} label="Bold" shortcut={`${MOD}B`} active={editor.isActive('bold')} onClick={() => c().toggleBold().run()} />
-        <Btn icon={<i className="tb-glyph serif">I</i>} label="Italic" shortcut={`${MOD}I`} active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()} />
-        <Btn icon={<s className="tb-glyph">S</s>} label="Strikethrough" shortcut={`${MOD}${SHIFT}S`} active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()} />
+        <LinkPopover editor={editor} />
         <Btn icon={I.code} label="Inline code" shortcut={`${MOD}E`} active={editor.isActive('code')} onClick={() => c().toggleCode().run()} />
-        <LinkButton editor={editor} />
-        <PageLinkButton editor={editor} />
-      </Group>
-      <Group label="Blocks">
-        <Btn icon={I.bullet} label="Bulleted list" shortcut={`${MOD}${SHIFT}8`} active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()} />
-        <Btn icon={I.ordered} label="Numbered list" shortcut={`${MOD}${SHIFT}7`} active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()} />
-        <Btn icon={I.check} label="Checklist" shortcut={`${MOD}${SHIFT}9`} active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()} />
         <Btn icon={I.quote} label="Block quote" shortcut={`${MOD}${SHIFT}B`} active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()} />
         <Btn icon={I.codeBlock} label="Code block" shortcut={`${MOD}${ALT}C`} active={editor.isActive('codeBlock')} onClick={() => c().toggleCodeBlock().run()} />
-        <Btn icon={I.toggle} label="Toggle (collapsible section)" shortcut={`${MOD}${ALT}T`} active={editor.isActive('toggle')} onClick={() => c().setToggle().run()} />
-        <Btn icon={I.divider} label="Divider" onClick={() => c().setHorizontalRule().run()} />
       </Group>
       <Group label="Insert">
         <Btn
@@ -472,8 +357,8 @@ export default function Toolbar({ editor, onError, secret = false }) {
         )}
       </Group>
       <Group label="Copy">
-        <CopyBtn icon={I.copyMd} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />
-        <CopyBtn icon={I.copyPath} label="Copy file path" getText={pageFilePath} onError={onError} />
+        <CopyBtn icon={I.copy} label="Copy page as markdown" getText={() => pageMarkdown(editor)} onError={onError} />
+        <CopyBtn icon={I.info} label={`Copy file path: ${pageFilePath()}`} getText={pageFilePath} onError={onError} />
       </Group>
     </div>
   );

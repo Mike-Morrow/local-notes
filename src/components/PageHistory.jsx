@@ -75,7 +75,7 @@ export default function PageHistory({ page, currentBody, onRestore, onClose, onE
   useEffect(() => {
     if (!v || bodies[v.version] != null) return;
     api
-      .historyVersion(v.version)
+      .historyVersion(v.version, page.path)
       .then((r) => setBodies((b) => ({ ...b, [v.version]: r.body })))
       .catch((e) => onError?.(`Couldn't load that version: ${e.message}`));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps

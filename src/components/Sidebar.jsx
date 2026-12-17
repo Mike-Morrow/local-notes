@@ -160,8 +160,11 @@ export default function Sidebar({
   onSearch,
   secretNotes, // { onNew, onMakeSecret, onMakeRegular } (null when unavailable)
   notice, // { label, title, onClick } — something needing the user's attention (e.g. the email inbox)
-  pins = [], // pinned page paths, in order
+  pins = [], // pinned page paths, in order ("/full/path.md" for a note from another vault)
+  elsewhere = {}, // pinned notes from other vaults: { [fullPath]: { title, vault, vaultPath, secret } }
   onSetPins, // (newOrder)
+  onPinElsewhere, // (pagePath, title) — pin it in another vault too
+  onOpenInItsVault, // (fullPath) — open a pinned note from another vault in a window on its vault
   onOpenVault, // (path) — switch to another vault
 }) {
   const [expanded, setExpanded] = useState(loadExpanded);
@@ -181,8 +184,9 @@ export default function Sidebar({
     const out = new Set();
     const walk = (list) => list.forEach((n) => (n.secret && out.add(n.path), n.children && walk(n.children)));
     walk(nodes);
+    for (const [p, info] of Object.entries(elsewhere)) if (info.secret) out.add(p);
     return out;
-  }, [nodes]);
+  }, [nodes, elsewhere]);
   // Quick vault switcher (click the vault name).
   const [switcher, setSwitcher] = useState(null); // null = closed, else the recent vaults
   const switcherRef = useRef(null);
@@ -309,6 +313,7 @@ export default function Sidebar({
     const links = () => [...document.querySelectorAll('.sidebar .tree-link[data-path]')];
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
+      if (isOther(path)) return unpin(path); // a note from another vault: just take the pin away
       const all = links();
       const i = all.indexOf(e.currentTarget);
       const next = all.slice(i + 1).find((l) => !l.dataset.path.startsWith(`${path}/`) && l.dataset.path !== path) || all[i - 1];
@@ -355,6 +360,8 @@ export default function Sidebar({
       walk(n.children || []);
     }
   })(nodes);
+  for (const [p, info] of Object.entries(elsewhere)) titleByPath.set(p, info.title);
+  const isOther = (p) => p.startsWith('/'); // lives in another vault
   const pinned = pins.filter((p) => titleByPath.has(p));
   const isPinned = (p) => pinned.includes(p);
   const pin = (p) => onSetPins([...pinned.filter((x) => x !== p), p]);
@@ -378,7 +385,7 @@ export default function Sidebar({
   const [dragPage, setDragPage] = useState(null); // { from, title } while dragging a page
   const [dropOn, setDropOn] = useState(null); // page path under the pointer
   const openTimer = useRef(null);
-  const canDrop = (path) => !!dragPage && !!onAppendPage && path !== dragPage.from && !secretByPath.has(path);
+  const canDrop = (path) => !!dragPage && !!onAppendPage && path !== dragPage.from && !secretByPath.has(path) && !isOther(path);
   const startPageDrag = (e, path, title) => {
     e.dataTransfer.setData(PAGE_MIME, path);
     e.dataTransfer.effectAllowed = 'move';
@@ -452,8 +459,18 @@ export default function Sidebar({
         ['-'],
         ['Delete folder', () => onDeleteFolder(m.path), true, '⌫'],
       ];
+    if (isOther(m.path))
+      return [
+        ['Unpin', () => unpin(m.path)],
+        ['-'],
+        ['Open in new tab', () => openInNewTab(pageHash(m.path))],
+        ['Open in new window', () => openInNewWindow(pageHash(m.path))],
+        ...(elsewhere[m.path]?.vaultPath ? [[`Open in “${elsewhere[m.path].vault}”`, () => onOpenInItsVault?.(m.path)]] : []),
+        ...(onPinElsewhere ? [['Pin to another vault…', () => onPinElsewhere(m.path, titleByPath.get(m.path))]] : []),
+      ];
     return [
       isPinned(m.path) ? ['Unpin', () => unpin(m.path)] : ['Pin to top', () => pin(m.path)],
+      ...(onPinElsewhere ? [['Pin to another vault…', () => onPinElsewhere(m.path, titleByPath.get(m.path))]] : []),
       ['-'],
       ['Open in new tab', () => openInNewTab(pageHash(m.path))],
       ['Open in new window', () => openInNewWindow(pageHash(m.path))],
@@ -702,14 +719,18 @@ export default function Sidebar({
               {pinned.map((p, i) => (
                 <div
                   key={p}
-                  className={`tree-row is-page pinned-row${p === currentPath ? ' active' : ''}${dragPin?.from === i ? ' dragging' : ''}${
+                  className={`tree-row is-page pinned-row${isOther(p) ? ' elsewhere' : ''}${p === currentPath ? ' active' : ''}${dragPin?.from === i ? ' dragging' : ''}${
                     dragPin && dragPin.to === i && dragPin.to !== dragPin.from && dragPin.to !== dragPin.from + 1 ? ' drop-before' : ''
                   }${dragPin && i === pinned.length - 1 && dragPin.to === pinned.length && dragPin.from !== i ? ' drop-after' : ''}${
                     dropOn === p ? ' drop-into' : ''
                   }`}
                   style={{ paddingLeft: 6 }}
                   draggable
-                  title="Drag to reorder"
+                  title={
+                    isOther(p)
+                      ? `Lives ${elsewhere[p]?.vault ? `in the “${elsewhere[p].vault}” vault` : 'outside your vaults'}. Edits save to the original.\n${p}`
+                      : 'Drag to reorder'
+                  }
                   onDragStart={(e) => {
                     e.dataTransfer.setData(PIN_MIME, String(i));
                     e.dataTransfer.effectAllowed = 'move';
@@ -747,6 +768,15 @@ export default function Sidebar({
                   >
                     <span className="tree-icon pin-icon">{Icon.pin}</span>
                     <span className="tree-title">{titleByPath.get(p)}</span>
+                    {isOther(p) && (
+                      <span className="tree-elsewhere" aria-label={`In ${elsewhere[p]?.vault || 'another folder'}`}>
+                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M7 17 17 7" />
+                          <path d="M8 7h9v9" />
+                        </svg>
+                        {elsewhere[p]?.vault || 'file'}
+                      </span>
+                    )}
                     {secretByPath.has(p) && (
                       <span className="tree-lock" title="Secret note" aria-label="Secret note">
                         {Icon.lock}

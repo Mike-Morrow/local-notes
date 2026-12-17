@@ -35,7 +35,7 @@ function loadDims(url) {
 }
 
 export async function uploadImage(file) {
-  const { path } = await api.uploadAttachment(file);
+  const { path } = await api.uploadAttachment(file, bridge.currentPath);
   let dims = { nw: null, nh: null };
   try {
     const bmp = await createImageBitmap(file);
@@ -74,7 +74,7 @@ export async function insertFiles(editor, files, pos = null) {
   for (const f of list) {
     const kind = mediaKind(f);
     if (kind === 'image') uploaded.push({ kind, image: await uploadImage(f) });
-    else uploaded.push({ kind, path: (await api.uploadAttachment(f)).path, name: f.name });
+    else uploaded.push({ kind, path: (await api.uploadAttachment(f, bridge.currentPath)).path, name: f.name });
   }
   if (editor.isDestroyed) return;
   // Only plain files, at the cursor: insert them inline, in the text.

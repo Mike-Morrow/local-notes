@@ -115,6 +115,39 @@ export const NestedBullets = Extension.create({
   },
 });
 
+// Backspace at the very start of a list item takes it out one level (a nested item moves up a
+// level, a top-level item becomes a plain paragraph), like Notion and Google Docs. ProseMirror's
+// default instead tucks the text into the item above as an indented, bullet-less paragraph.
+export const ListBackspace = Extension.create({
+  name: 'listBackspace',
+  priority: 200,
+  addKeyboardShortcuts() {
+    return {
+      Backspace: ({ editor }) => {
+        const { selection } = editor.state;
+        if (!selection.empty) return false;
+        const { $from } = selection;
+        if ($from.parentOffset !== 0 || $from.depth < 2) return false;
+        const item = $from.node(-1);
+        const name = item.type.name;
+        if (name !== 'listItem' && name !== 'taskItem') return false;
+        if ($from.index(-1) !== 0) return false; // a later paragraph in the item: normal Backspace
+        return editor.commands.liftListItem(name);
+      },
+    };
+  },
+});
+
+// Tab and Shift-Tab never move focus out of the page. Lists and tables handle them first; anywhere
+// else they do nothing (the browser would otherwise jump to the next button and eat the typing).
+export const KeepTabInEditor = Extension.create({
+  name: 'keepTabInEditor',
+  priority: 1, // last (0 counts as unset and becomes the default, 100)
+  addKeyboardShortcuts() {
+    return { Tab: () => true, 'Shift-Tab': () => true };
+  },
+});
+
 // "1) " starts a numbered list, like "1. " does.
 export const ParenListRule = Extension.create({
   name: 'parenListRule',
@@ -128,5 +161,13 @@ export const ParenListRule = Extension.create({
         joinPredicate: (m, node) => node.childCount + node.attrs.start === +m[1],
       }),
     ];
+  },
+});
+
+// ⌘⇧X / Ctrl+Shift+X: strikethrough (as in Google Docs). ⌘X stays Cut; ⌘⇧S still works too.
+export const StrikeShortcut = Extension.create({
+  name: 'strikeShortcut',
+  addKeyboardShortcuts() {
+    return { 'Mod-Shift-x': () => this.editor.commands.toggleStrike() };
   },
 });

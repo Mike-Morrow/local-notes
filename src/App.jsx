@@ -1,9 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api.js';
+import { api, isElsewhere, setWindowVault, windowTarget } from './api.js';
 import { bridge } from './bridge.js';
+import ExportMenu from './components/ExportMenu.jsx';
+import { exportPage, revealExport } from './export.js';
 import Search from './components/Search.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import VaultPicker from './components/VaultPicker.jsx';
+import PinElsewhere from './components/PinElsewhere.jsx';
 import PageEditor from './editor/Editor.jsx';
 import { folderHash, folderOfRoute, isFolderRoute, isPlainClick, pageHash } from './nav.js';
 import { dirname, findChain, flattenPages, hashFor, isFolderNote, pathFromHash, titleOf } from './paths.js';
@@ -12,9 +15,10 @@ import { decryptNote, encryptNote, isSecretBody, isUnlocked, lockSecrets, secret
 // Is the user typing somewhere (editor, title, an input)? Then ⌘Z belongs to that field.
 const isTyping = (el) => !!(el instanceof Element && el.closest('.ProseMirror, input, textarea, [contenteditable="true"]'));
 
-// After opening a different vault, reload without the previous vault's page in the address.
-const reloadFresh = () => {
-  history.replaceState(null, '', window.location.pathname);
+// After opening a different vault, reload this window on it (other windows keep theirs), without
+// the previous vault's page in the address.
+const reloadFresh = (vaultPath) => {
+  history.replaceState(null, '', `${window.location.pathname}${vaultPath ? `?v=${encodeURIComponent(vaultPath)}` : ''}`);
   window.location.reload();
 };
 import Appearance from './components/Appearance.jsx';
@@ -23,6 +27,55 @@ const terminalAvailable = typeof window !== 'undefined' && !!window.localNotesNa
 // Desktop app: shrink the window below this (inner size) and it becomes a sticky note showing only the page.
 const NOTE_W = 600;
 const NOTE_H = 372; // ≈ a 400px-tall window minus the title bar
+// Keep your place when the page reflows: resizing the window, switching in and out of note mode,
+// or opening and closing the sidebar. The browser's own scroll anchoring guesses wrong when the
+// layout changes a lot, so remember which line of text is at the top and put it back there.
+const ANCHOR_SEL = '.ln-editor :is(p, h1, h2, h3, pre, hr, table, .ig, .media-block, .toggle)';
+function useKeepScrollPlace(ref, key) {
+  useEffect(() => {
+    const scroller = ref.current;
+    const page = scroller?.querySelector('.page');
+    if (!scroller || !page) return;
+    let place = null;
+    const remember = () => {
+      const top = scroller.getBoundingClientRect().top;
+      if (scroller.scrollTop < 4) {
+        place = { atTop: true };
+        return;
+      }
+      for (const el of scroller.querySelectorAll(ANCHOR_SEL)) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > top && r.height) {
+          // Where the top of the view falls within this block, as a fraction of its height.
+          place = { el, frac: (top - r.top) / r.height };
+          return;
+        }
+      }
+      place = null;
+    };
+    const restore = () => {
+      if (!place) return;
+      if (place.atTop) {
+        scroller.scrollTop = 0;
+        return;
+      }
+      if (!place.el.isConnected) return;
+      const r = place.el.getBoundingClientRect();
+      const want = r.top + place.frac * r.height - scroller.getBoundingClientRect().top;
+      if (Math.abs(want) > 1) scroller.scrollTop += want;
+    };
+    remember();
+    scroller.addEventListener('scroll', remember, { passive: true });
+    const ro = new ResizeObserver(restore);
+    ro.observe(scroller);
+    ro.observe(page);
+    return () => {
+      scroller.removeEventListener('scroll', remember);
+      ro.disconnect();
+    };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 const isNoteSize = () => !!window.localNotesNative?.setOnTop && (window.innerWidth < NOTE_W || window.innerHeight < NOTE_H);
 const InboxSettings = lazy(() => import('./components/InboxSettings.jsx'));
 const PageHistory = lazy(() => import('./components/PageHistory.jsx'));
@@ -30,6 +83,15 @@ const TerminalPanel = lazy(() => import('./components/TerminalPanel.jsx'));
 import { applyAppearance, getAppearance, nextMode, subscribe as onAppearance } from './theme.js';
 
 let pageKey = 0;
+
+// Every page and folder under these nodes.
+function flattenAll(nodes, out = []) {
+  for (const n of nodes) {
+    out.push(n);
+    flattenAll(n.children || [], out);
+  }
+  return out;
+}
 
 function findNode(nodes, path) {
   for (const n of nodes) {
@@ -50,6 +112,7 @@ export default function App() {
   const [tree, setTree] = useState(null);
   const [route, setRoute] = useState(pathFromHash); // "Folder/Page.md" or "Folder/" (folder view)
   const [page, setPage] = useState(null);
+  const scrollerRef = useRef(null);
   const [status, setStatus] = useState('saved');
   const [toast, setToast] = useState(null);
   const [picker, setPicker] = useState(false);
@@ -57,6 +120,7 @@ export default function App() {
   const [toolbarSlot, setToolbarSlot] = useState(null);
   const [conflict, setConflict] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [pinFor, setPinFor] = useState(null); // page being pinned to another vault: { file, title }
   // Sidebar can be hidden for focused writing (⌘\); remembered per device.
   // Embedded terminal (desktop app). Each toggle-on sends the current page as its context.
   const [termOpen, setTermOpen] = useState(false);
@@ -194,6 +258,7 @@ export default function App() {
   useEffect(() => {
     if (!noteMode && onTop) window.localNotesNative.setOnTop(false).then(setOnTop, () => {});
   }, [noteMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useKeepScrollPlace(scrollerRef, page?.key);
   // Page history panel: { body } holds the page as it is now, to compare versions against.
   const [historyPanel, setHistoryPanel] = useState(null);
   // Secret notes can be hidden from lists (remembered). Opening one still needs Touch ID.
@@ -300,6 +365,8 @@ export default function App() {
     api
       .getVault()
       .then(({ vault: v }) => {
+        // A window opened without a vault in its address starts on the last-used one, then sticks to it.
+        if (v && !v.single && !windowTarget.vault && !windowTarget.file) setWindowVault(v.path);
         setVault(v);
         bridge.vaultPath = v?.path || null;
         if (v) return loadTree();
@@ -345,8 +412,12 @@ export default function App() {
   useEffect(() => {
     if (!vault || !tree) return;
     if (!route) {
+      // Reopen whatever page was open last in this vault; fall back to the first page.
+      const last = vault.lastPage;
+      const lastNode = last && (isElsewhere(last) ? (tree.pins || []).includes(last) : findNode(tree.pages, isFolderRoute(last) ? folderOfRoute(last) : last));
       const first = flattenPages(tree.pages)[0];
-      if (first) replaceRoute(first.path);
+      if (lastNode) replaceRoute(last);
+      else if (first) replaceRoute(first.path);
       else {
         setPage(null);
         // A brand-new, empty vault opens straight onto a blank page.
@@ -356,6 +427,10 @@ export default function App() {
         }
       }
       return;
+    }
+    if (vault.lastPage !== route) {
+      vault.lastPage = route; // (kept on the vault object so a later tree reload doesn't jump back)
+      api.saveLastPage(route).catch(() => {});
     }
     if (isFolderRoute(route)) {
       (async () => {
@@ -478,13 +553,9 @@ export default function App() {
       if (stopped) return;
       if (!document.hidden) {
         try {
-          const r = await api.changes(since);
-          if (r.vault !== vault.path) {
-            // Another tab opened a different vault.
-            window.location.hash = '';
-            window.location.reload();
-            return;
-          }
+          // (A note from another vault that's open here is watched too.)
+          const cur = pageRef.current?.path;
+          const r = await api.changes(since, isElsewhere(cur) ? cur : null);
           if (since != null && (r.events.length || r.reset)) await apply(r);
           since = r.seq;
         } catch {}
@@ -651,6 +722,7 @@ export default function App() {
   bridge.createSubpage = async ({ title }) => {
     try {
       const parent = pageRef.current?.path || null;
+      if (isElsewhere(parent)) throw new Error("This note lives in another vault, so sub-pages can't be added to it here.");
       if (parent) await editorRef.current?.flush();
       const r = await api.createPage(parent, title, false);
       if (parent && r.parentPath !== parent) {
@@ -683,6 +755,18 @@ export default function App() {
   };
 
   // ---- pinned pages (shown first in the sidebar; drag to reorder) ----
+  // A note can also be pinned in another vault (by its full path) and edited from there.
+  const fullPathOf = (p) => (isElsewhere(p) ? p : vault?.single ? vault.file : `${vault?.path}/${p}`);
+  const pinElsewhere = (p, title) => setPinFor({ file: fullPathOf(p), title: title || titleOf(p) });
+  const pinElsewhereRef = useRef(pinElsewhere);
+  pinElsewhereRef.current = pinElsewhere;
+  // Open a note in a window on the vault it lives in.
+  const openInItsVault = (file) => {
+    const info = tree?.elsewhere?.[file];
+    if (!info?.vaultPath) return showError('That note is not in one of your vaults.');
+    const rel = file.slice(info.vaultPath.length + 1);
+    window.open(`${window.location.origin}${window.location.pathname}?v=${encodeURIComponent(info.vaultPath)}${pageHash(rel)}`, '_blank', 'popup');
+  };
   const setPins = async (pins) => {
     setTree((t) => (t ? { ...t, pins } : t)); // show the new order immediately
     try {
@@ -738,11 +822,12 @@ export default function App() {
     showError.t = setTimeout(() => setToast(null), 8000);
   };
   // Other parts of the app (e.g. comments) can offer an Undo the same way.
-  bridge.undoToast = (msg, fn) => {
+  bridge.undoToast = (msg, fn) => bridge.actionToast(msg, 'Undo', fn);
+  bridge.actionToast = (msg, label, fn) => {
     setToast({
       msg,
       action: {
-        label: 'Undo',
+        label,
         fn: () => {
           setToast(null);
           fn();
@@ -758,6 +843,22 @@ export default function App() {
     undoRef.current = null;
     setToast(null);
     try {
+      if (u.kind === 'dissolve') {
+        await flushSoon();
+        const r = await api.undissolveFolder(u.path, u.moves);
+        await loadTree();
+        const open = pageRef.current?.path;
+        const back = (p) => {
+          for (const m of u.moves) {
+            if (p === m.to) return m.from;
+            if (m.dir && p.startsWith(`${m.to}/`)) return m.from + p.slice(m.to.length);
+          }
+          return p;
+        };
+        if (open && back(open) !== open) movedOpenPage(open, back(open));
+        if (r.touched?.includes(pageRef.current?.path)) await refreshBase(pageRef.current.path);
+        return;
+      }
       await api.restore(u.trashed, u.path);
       if (JSON.stringify(u.pins) !== JSON.stringify(treeRef.current?.pins || [])) await api.setPins(u.pins).catch(() => {});
       await loadTree();
@@ -772,7 +873,43 @@ export default function App() {
   const undoDeleteRef = useRef(undoDelete);
   undoDeleteRef.current = undoDelete;
 
-  const deleteFolder = async (path) => {
+  // Deleting a folder with things in it asks first: delete everything, or just the folder (its
+  // pages and folders move up a level).
+  const [folderAsk, setFolderAsk] = useState(null); // { path, count }
+  const deleteFolder = (path) => {
+    const node = findNode(treeRef.current?.pages || [], path);
+    const count = node ? flattenAll(node.children || []).length : 0;
+    if (!count) return removeFolder(path);
+    setFolderAsk({ path, count });
+  };
+  const keepFolderContents = async (path) => {
+    try {
+      const pins = treeRef.current?.pins || [];
+      const cur = routeRef.current;
+      if (cur && cur.startsWith(`${path}/`)) await flushSoon();
+      const r = await api.deleteFolder(path, true);
+      // Where the open page (or folder) went.
+      const moved = (p) => {
+        for (const m of r.moves) {
+          if (p === m.from) return m.to;
+          if (m.dir && p.startsWith(`${m.from}/`)) return m.to + p.slice(m.from.length);
+        }
+        return p;
+      };
+      undoRef.current = { kind: 'dissolve', path, moves: r.moves, pins, reopen: cur && cur.startsWith(`${path}/`) ? cur : null };
+      showUndo(`Deleted the folder “${titleOf(path)}”. What was in it moved up a level`);
+      await loadTree();
+      if (cur && cur.startsWith(`${path}/`)) {
+        const next = moved(isFolderRoute(cur) ? folderOfRoute(cur) : cur);
+        if (pageRef.current) movedOpenPage(pageRef.current.path, next);
+        else if (isFolderRoute(cur)) openFolder(next);
+      }
+      if (r.touched?.includes(pageRef.current?.path)) await refreshBase(pageRef.current.path);
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+  const removeFolder = async (path) => {
     try {
       const pins = treeRef.current?.pins || [];
       const cur = routeRef.current;
@@ -812,6 +949,21 @@ export default function App() {
       } else await loadTree();
     } catch (e) {
       showError(e.message);
+    }
+  };
+
+  // Top-bar Export: the open page as PDF or HTML.
+  const exportCurrent = async (format) => {
+    const dom = document.querySelector('.page .ln-editor');
+    if (!page || !dom) return;
+    if (secretPage && !window.confirm("The exported file won't be encrypted: anyone who can open it can read this secret note. Export anyway?")) return;
+    const title = document.querySelector('textarea.page-title')?.value.replace(/\s+/g, ' ').trim() || page.title;
+    try {
+      const r = await exportPage({ title, editorDom: dom, format });
+      if (r?.ok && r.path) bridge.actionToast(`Exported “${r.path.split('/').pop()}”`, 'Show in Finder', () => revealExport(r.path));
+      else if (r && !r.ok && !r.cancelled) showError(`Couldn't export: ${r.error || 'unknown error'}`);
+    } catch (e) {
+      showError(`Couldn't export: ${e.message}`);
     }
   };
 
@@ -899,6 +1051,11 @@ export default function App() {
       else showError('Comments work on highlighted text in the page.');
       return;
     }
+    if (action && typeof action === 'object' && action.type === 'toggle') {
+      const at = action.x != null ? document.elementFromPoint(action.x, action.y) : null;
+      if (at?.closest?.('.ProseMirror') || document.activeElement?.closest?.('.ProseMirror')) window.dispatchEvent(new CustomEvent('ln-make-toggle'));
+      return;
+    }
     if (action && typeof action === 'object' && action.type === 'replace-word') {
       // Spelling suggestion picked from the right-click menu.
       const inEditor = document.activeElement?.closest?.('.ProseMirror');
@@ -918,6 +1075,11 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('ln-sidebar', { detail: { action: 'new-folder', parent: contextFolder() } }));
     }
     else if (action === 'open-vault') setPicker(true);
+    else if (action === 'pin-elsewhere') {
+      const p = pageRef.current;
+      if (p) pinElsewhereRef.current(p.path, p.title);
+      else showError('Open a page first, then pin it to another vault.');
+    }
     else if (action === 'search') setSearchOpen(true);
     else if (action === 'undo') {
       if (undoRef.current && !isTyping(document.activeElement)) undoDeleteRef.current();
@@ -952,8 +1114,8 @@ export default function App() {
   async function openVaultPath(path) {
     await flushSoon();
     try {
-      await api.openVault(path);
-      reloadFresh();
+      const r = await api.openVault(path);
+      reloadFresh(r.vault.path);
     } catch (e) {
       showError(e.message);
     }
@@ -962,9 +1124,14 @@ export default function App() {
   const folderRoute = isFolderRoute(route) ? folderOfRoute(route) : null;
   const crumbPath = page?.path || folderRoute;
   const chain = crumbPath ? findChain(tree?.pages || [], crumbPath) : [];
+  // A window on one loose file has no sidebar. A note from another vault (pinned here) is edited
+  // in place, with a quiet note of where it lives.
+  const single = !!vault.single;
+  const sidebarShown = sidebarOpen && !single;
+  const elsewhere = page && isElsewhere(page.path) ? { title: page.title, ...(tree?.elsewhere?.[page.path] || {}) } : null;
 
   return (
-    <div className={`app${sidebarOpen ? '' : ' sidebar-collapsed'}${noteMode ? ' note-mode' : ''}`} style={{ '--sidebar-w': `${sidebarW}px` }}>
+    <div className={`app${sidebarShown ? '' : ' sidebar-collapsed'}${single ? ' single-file' : ''}${noteMode ? ' note-mode' : ''}`} style={{ '--sidebar-w': `${sidebarW}px` }}>
       <Sidebar
         vault={vault}
         nodes={shownPages}
@@ -980,8 +1147,11 @@ export default function App() {
         onSwitchVault={() => setPicker(true)}
         onSearch={() => setSearchOpen(true)}
         secretNotes={secretsAvailable ? { onNew: createSecretNote, onMakeSecret: makeSecret, onMakeRegular: makeRegular } : null}
-        pins={(tree?.pins || []).filter((p) => showSecretNotes || !secretPaths.has(p))}
+        pins={(tree?.pins || []).filter((p) => showSecretNotes || !(secretPaths.has(p) || tree?.elsewhere?.[p]?.secret))}
+        elsewhere={tree?.elsewhere || {}}
         onSetPins={setPins}
+        onPinElsewhere={pinElsewhere}
+        onOpenInItsVault={openInItsVault}
         onOpenVault={openVaultPath}
         notice={
           inboxStatus?.attention
@@ -989,7 +1159,7 @@ export default function App() {
             : null
         }
       />
-      {sidebarOpen && (
+      {sidebarShown && (
         <div
           className="sidebar-resizer"
           onMouseDown={onSidebarResizeStart}
@@ -1016,6 +1186,7 @@ export default function App() {
           </button>
         )}
         <header className="topbar">
+          {!single && (
           <button
             className="sidebar-toggle"
             onClick={() => toggleSidebar()}
@@ -1029,7 +1200,31 @@ export default function App() {
               {sidebarOpen ? <path d="m15.5 10-2 2 2 2" /> : <path d="m13.5 10 2 2-2 2" />}
             </svg>
           </button>
-          <Breadcrumbs chain={chain} onOpen={navigate} onOpenFolder={openFolder} />
+          )}
+          {single ? (
+            <div className="crumbs">
+              <span className="crumb-elsewhere" title={vault.file}>
+                {LinkIcon}
+                <span className="crumb-elsewhere-where">Not in a vault</span>
+              </span>
+              <span className="crumb-sep">/</span>
+              <span className="crumb">{page?.title || vault.name}</span>
+            </div>
+          ) : elsewhere ? (
+            <div className="crumbs">
+              <span
+                className="crumb-elsewhere"
+                title={`This note lives ${elsewhere.vault ? `in the “${elsewhere.vault}” vault` : 'outside your vaults'}, not in “${vault.name}”. It's pinned here, and edits save to the original.\n${page.path}`}
+              >
+                {LinkIcon}
+                <span className="crumb-elsewhere-where">{elsewhere.vault || 'Elsewhere'}</span>
+              </span>
+              <span className="crumb-sep">/</span>
+              <span className="crumb">{page.title}</span>
+            </div>
+          ) : (
+            <Breadcrumbs chain={chain} onOpen={navigate} onOpenFolder={openFolder} />
+          )}
           <span className="topbar-spacer" />
           <span className={`save-status ${status}`}>
             {status === 'saving' || status === 'dirty'
@@ -1078,6 +1273,7 @@ export default function App() {
               </svg>
             </button>
           )}
+          {page && !secretLocked && <ExportMenu onExport={exportCurrent} />}
           {page && (
             <button className="topbar-icon" onClick={openHistory} title="Page history" aria-label="Page history">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1105,7 +1301,7 @@ export default function App() {
           <Appearance value={appearance} onChange={changeAppearance} />
         </header>
         <div className={`toolbar-slot${toolbarOn ? '' : ' toolbar-hidden'}`} ref={setToolbarSlot} />
-        <div className="scroller">
+        <div className="scroller" ref={scrollerRef}>
           {page ? (
             <article className="page" key={page.key}>
               {conflict && (
@@ -1131,6 +1327,7 @@ export default function App() {
               )}
               <PageTitle
                 title={page.title}
+                readOnly={single || !!elsewhere}
                 autoFocus={focusTitle === page.path}
                 onCommit={renamePage}
                 onEnter={() => {
@@ -1226,6 +1423,56 @@ export default function App() {
         )}
       </main>
       {searchOpen && <Search hideSecret={!showSecretNotes} onClose={() => setSearchOpen(false)} onOpenPage={(p) => navigate(p)} onOpenFolder={openFolder} />}
+      {folderAsk && (
+        <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setFolderAsk(null)}>
+          <div className="modal folder-ask" role="dialog" aria-label="Delete folder">
+            <h2>Delete the folder “{titleOf(folderAsk.path)}”?</h2>
+            <p className="muted">
+              It has {folderAsk.count} {folderAsk.count === 1 ? 'item' : 'items'} in it. You can delete everything, or delete just the folder and
+              move what's in it up into {dirname(folderAsk.path) ? `“${titleOf(dirname(folderAsk.path))}”` : 'the top level'}.
+            </p>
+            <div className="folder-ask-actions">
+              <button className="btn" onClick={() => setFolderAsk(null)}>
+                Cancel
+              </button>
+              <span className="spacer" />
+              <button
+                className="btn"
+                autoFocus
+                onClick={() => {
+                  const p = folderAsk.path;
+                  setFolderAsk(null);
+                  keepFolderContents(p);
+                }}
+              >
+                Delete folder, keep contents
+              </button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  const p = folderAsk.path;
+                  setFolderAsk(null);
+                  removeFolder(p);
+                }}
+              >
+                Delete folder and contents
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {pinFor && (
+        <PinElsewhere
+          file={pinFor.file}
+          title={pinFor.title}
+          currentVault={vault.single ? null : vault.path}
+          onClose={() => setPinFor(null)}
+          onDone={(v) => {
+            setPinFor(null);
+            showError(`Pinned in “${v.name}”.`);
+          }}
+        />
+      )}
       {picker && <VaultPicker current={vault.path} onClose={() => setPicker(false)} onOpened={reloadFresh} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
@@ -1334,7 +1581,15 @@ function FolderView({ node, onOpenPage, onOpenFolder, onCreatePage, onCreateFold
   );
 }
 
-function PageTitle({ title, autoFocus, onCommit, onEnter }) {
+// Shows a page lives somewhere else (another vault, or a loose file): a small link arrow.
+const LinkIcon = (
+  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7 17 17 7" />
+    <path d="M8 7h9v9" />
+  </svg>
+);
+
+function PageTitle({ title, autoFocus, onCommit, onEnter, readOnly = false }) {
   const [value, setValue] = useState(title);
   const ref = useRef(null);
   const committed = useRef(title);
@@ -1395,6 +1650,8 @@ function PageTitle({ title, autoFocus, onCommit, onEnter }) {
       value={value}
       placeholder="Untitled"
       spellCheck={false}
+      readOnly={readOnly}
+      title={readOnly ? 'This file is renamed where it lives (in Finder or its own vault).' : undefined}
       onChange={(e) => setValue(e.target.value.replace(/\n/g, ''))}
       onBlur={commit}
       onKeyDown={(e) => {

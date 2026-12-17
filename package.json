@@ -94,6 +94,17 @@
         "from": "electron/native/auth-helper",
         "to": "auth-helper"
       }
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown document",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
     ]
   },
   "author": "Mike Morrow"

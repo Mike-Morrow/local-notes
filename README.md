@@ -93,7 +93,9 @@ To try it without packaging: `npm run app`.
 | File → New Tab (native macOS tab) | ⌘T |
 | File → New Window | ⇧⌘N |
 | File → Search… | ⌘P |
-| File → Open Vault… (native folder picker) | ⌘O |
+| File → Open File… (a Markdown file, in a new window) | ⇧⌘O |
+| File → Open Vault… (native folder picker; this window only) | ⌘O |
+| File → Pin Page to Another Vault… | |
 | File → Show Vault in Finder | |
 | View → Back / Forward | ⌘[ / ⌘] |
 | View → Toggle Sidebar | ⌘\\ |
@@ -102,7 +104,19 @@ To try it without packaging: `npm run app`.
 | Window → Merge All Windows, Show Tab Bar, … | (macOS) |
 
 ⌘-click a page opens it in a new **tab**, ⇧-click in a new **window**; web links open in your
-default browser. Right-click a misspelled (underlined) word for spelling suggestions and
+default browser.
+
+**Each window has its own vault.** Open Vault… switches only the window you're in; new tabs and
+windows start on the same vault as the window they came from (a brand-new window starts on the vault
+you used last).
+
+**Opening Markdown files** (make Local Notes the default app for `.md`, or use File → Open File…,
+"Open With", or drop a file on the Dock icon): a file inside one of your vaults opens on that page,
+in a new window on that vault. Any other file (a README in a code project, something in Downloads)
+opens **on its own** in a new window: just that file, no sidebar, marked *Not in a vault*. Its folder
+isn't treated as a vault, so nothing else there is listed, moved or tracked, and the file is saved
+exactly as you write it (no id or dates are added to it). Opening a file that's already open brings
+its window to the front. Right-click a misspelled (underlined) word for spelling suggestions and
 *Add to Dictionary*, along with Cut / Copy / Paste. The app remembers its window size and position, runs its own private server
 while it's open (on a random port), and stops it when you quit — it doesn't touch the browser
 version's port 4747.
@@ -150,13 +164,16 @@ open.
 | Create inside a folder | Hover the folder → **+** (new page), or right-click → New page / New folder |
 | Rename a folder | Right-click → Rename |
 | Rename a page | Edit the big title at the top of the page (the title *is* the file name) |
-| Add a sub-page | Right-click → Add sub-page, or toolbar **Link to page** → *New sub-page* |
+| Add a sub-page | Right-click → Add sub-page, or type **`@`** in a page → *New sub-page* |
 | Delete | Click a page or folder in the sidebar to select it, then press **⌫** (or right-click → Delete). It moves to the vault's `.trash`; **Undo** in the notice, or **⌘Z**, puts it back |
-| Copy a page's markdown | Copy group, first button: copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
-| Copy a page's file path | Copy group, second button: copies the full path of the `.md` file on disk |
+| Delete a folder but keep what's in it | Deleting a folder that isn't empty asks first: **Delete folder and contents**, or **Delete folder, keep contents**, which moves everything in it up one level. A name that's already taken there gets a number ("Plan 1.md"), and links, pins and pictures follow the moved pages. Undo puts it all back. An empty folder is deleted without asking |
+| Export a page as PDF or HTML | The **export** button (↑ box) at the top right → **PDF** or **HTML**, then choose where to save. You get a clean copy of the page as it looks, in the light theme, with images embedded, toggles opened, and no comments or editing controls. Links to other pages become plain text, and videos show just their file name. A secret note exports only while it's open, after a warning, because the exported file isn't encrypted |
+| Copy a page's markdown | Copy group, first button (copy icon): copies the page — title included — as plain markdown (no hidden front matter or app-only comments) |
+| Copy a page's file path | Copy group, second button (ⓘ — hover it to see the path): copies the full path of the `.md` file on disk |
 | Find text in the open page | **⌘F** (Ctrl+F). Every match is highlighted; **Enter** / **⇧Enter** (or ⌘G / ⇧⌘G) step through them, **Esc** closes and leaves the match selected. To search every page, use **⌘P** |
 | Move the selection | **↑ / ↓** while a sidebar row is selected |
 | Pin a page to the top | Right-click → Pin to top. Drag pinned pages to reorder them; hover one to unpin |
+| Pin a note into another vault | Right-click → **Pin to another vault…** (or File → Pin Page to Another Vault…, which also works for a loose file) and choose the vault. The note stays where it is; that vault lists it under Pinned with a small **↗ vault name** tag, and opening it there edits the original file (the top bar shows where it lives). It can't be renamed, moved or deleted from there; right-click it → *Open in "vault"* to do that in its own vault |
 | Add one page to the bottom of another | **Drag** the page in the sidebar onto another page (it lights up with *Add to bottom*). Its text lands at the bottom under its title and an *Added …* date and time, and the dragged page moves to the trash. **Undo** in the notice takes it back out. Hovering a closed folder while dragging opens it. Secret notes and folder pages can't be dragged |
 
 Adding a sub-page to a page turns it into a folder holding the page and its sub-pages
@@ -199,9 +216,10 @@ version** or **Load the other version**.
 
 ### Writing and formatting
 
-- **Toolbar** (under the top bar): undo/redo, text style (normal, heading 1–3), bold, italic,
-  strikethrough, inline code, web link, **link to page**, quote, bulleted/numbered/check lists,
-  code block, **toggle**, divider, **upload media** and table. Hover any button to see its shortcut.
+- **Toolbar** (under the top bar), kept short: undo/redo, text style (normal, heading 1–3), inline
+  code, quote, code block, **upload media**, table, comment and the copy buttons. Bold, italic,
+  strikethrough, links, lists, checklists, dividers and toggles are keyboard shortcuts, Markdown
+  typing or the right-click menu (below). Hover any button to see its shortcut.
 - **Note mode** (desktop app): shrink the window below about 600×400 and it turns into a sticky
   note showing just the page (title and text, still fully editable). The pin in its corner keeps it
   on top of other windows. Make the window bigger again to get the full layout back (this also
@@ -211,15 +229,18 @@ version** or **Load the other version**.
   Folders stay above pages, and a folder's own page stays at the top of the folder.
 - **Sidebar width:** drag the sidebar's right edge to resize it. Hiding and showing the sidebar
   (⌘\\) puts it back to the default width (so does double-clicking the edge).
-- **Toggles** (collapsible sections): click the chevron to show or hide what's inside. Select some
-  lines and press the toggle button (⌘⌥T) to tuck them inside one; with just a cursor, the current
-  line becomes the toggle's title. In the title, ↩ moves into the content; ↩ on an empty last line
+- **Toggles** (collapsible sections): highlight some text, right-click → **Add to Collapsible
+  Section**, and exactly what you highlighted folds into a closed section that shows the start of
+  its first line, faded, with how many more lines are hidden. If the highlight starts or ends
+  partway through a line, the line is split there: the text before stays above the section and the
+  rest carries on below it (a list splits the same way, keeping its bullets). Click the arrow or that preview to open it. ⌘⌥T also makes
+  one (open, ready for a title); with just a cursor, the current line becomes the toggle's title. In the title, ↩ moves into the content; ↩ on an empty last line
   steps back out; ⌫ at the start of the title turns it back into plain lines. On disk a toggle is an
   Obsidian foldable callout (`> [!toggle]- Title`, `+` when open), so it folds there too.
 - **Markdown shortcuts** at the start of a line: `# ` `## ` `### ` headings, `- ` bullets,
   `1. ` numbers, `[] ` to-do, `> ` quote, ```` ``` ```` code block, `---` divider. Inline:
   `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``.
-- **Keyboard:** ⌘B bold · ⌘I italic · ⌘⇧S strikethrough · ⌘E inline code · ⌘K link ·
+- **Keyboard:** ⌘B bold · ⌘I italic · ⌘⇧X (or ⌘⇧S) strikethrough · ⌘E inline code · ⌘K link ·
   ⌘⌥1/2/3 headings · ⌘⌥0 normal text · ⌘⇧8 bullets · ⌘⇧7 numbers · ⌘⇧9 checklist ·
   ⌘⇧B quote · ⌘⌥C code block · ⌘⌥T toggle · ⌘Z / ⌘⇧Z undo/redo · ⌘S save now
   (use Ctrl instead of ⌘ on Windows/Linux).
@@ -299,7 +320,11 @@ choose is added to one page (default **Running Inbox**), newest at the bottom (o
   emails wait until it's back.
 - Rename or move the page and new notes follow it; delete it and it's made again. If you're typing in
   the page when an email arrives, it's added without interrupting you.
-- Attachments aren't copied yet: the entry lists them, and they stay in the email.
+- **Attachments:** pictures are saved to the vault's `attachments/` folder and shown in the entry
+  (iPhone HEIC photos are converted to JPEG). Text files (.txt, .md, .csv, .json…) are copied into
+  the entry. Anything else (PDFs, documents…) is only named, and stays in the email in Fastmail.
+- Fastmail's search can be slow to pick up new mail (especially mail with attachments), so each
+  check also looks through the last couple of weeks of mail directly.
 
 ### Page history
 
@@ -366,8 +391,7 @@ cycles the mode.)
 
 ### Links between pages
 
-Use the toolbar's **Link to page** button (search your pages, or create a new sub-page — with text
-selected, that text becomes the link), or type **`@`** or **`[[`** and pick a page. Links appear as page chips; click
+Type **`@`** or **`[[`** and pick a page (or create a new sub-page). Links appear as page chips; click
 one to open that page. Renaming or moving a page updates links to it across the whole vault.
 
 ### Media and files
@@ -493,7 +517,8 @@ Format details, all chosen to stay compatible with Obsidian:
   paths adjusted). Older layouts with `Ideas.md` *beside* an `Ideas/` folder are moved inside
   automatically when a vault opens.
 - **Pinned pages** are listed in `.local-notes/pins.json` inside the vault (hidden from Obsidian), so
-  they travel with the vault; they follow pages that are renamed or moved.
+  they travel with the vault; they follow pages that are renamed or moved. A note pinned from
+  another vault is listed by its full path.
 - **Removed attachments:** when you remove an image or file from a page and no other page uses it, it moves to
   `.trash/attachments`. Undo (or pasting it elsewhere) brings it straight back; it is deleted for
   good after 7 days. Deleting a page never touches its images.

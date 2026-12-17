@@ -16,7 +16,7 @@ import { bridge } from '../bridge.js';
 import { docToMarkdown, makeCtx, markdownToHtml } from '../markdown.js';
 import { openInNewTab, openInNewWindow, pageHash } from '../nav.js';
 import { childDir } from '../paths.js';
-import { LinkShortcut, NestedBullets, PageLink, ParenListRule, TrailingNode } from './extensions.js';
+import { KeepTabInEditor, LinkShortcut, ListBackspace, NestedBullets, PageLink, ParenListRule, StrikeShortcut, TrailingNode } from './extensions.js';
 import Toolbar from './Toolbar.jsx';
 import TableControls, { TableKeys } from './TableControls.jsx';
 import { ImageGroup } from './ImageGroup.jsx';
@@ -95,6 +95,9 @@ const PageEditor = forwardRef(function PageEditor({ page, secret = false, onStat
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, dropcursor: { color: 'var(--accent)', width: 3 } }),
       NestedBullets,
+      ListBackspace,
+      KeepTabInEditor,
+      StrikeShortcut,
       ParenListRule,
       FindInPage,
       Placeholder.configure({
@@ -207,6 +210,17 @@ const PageEditor = forwardRef(function PageEditor({ page, secret = false, onStat
     return () => clearTimeout(t);
   }, [editor, page.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Right-click → Add to Collapsible Section: the highlighted lines go into a closed toggle.
+  useEffect(() => {
+    const make = () => {
+      const ed = editorRef.current;
+      if (!ed || ed.isDestroyed || ed.state.selection.empty) return;
+      if (!ed.chain().focus().setToggle({ collapsed: true }).run()) onError?.("Couldn't make a collapsible section here.");
+    };
+    window.addEventListener('ln-make-toggle', make);
+    return () => window.removeEventListener('ln-make-toggle', make);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Click below the text: start a fresh empty line at the end, like Notion.
   const focusEndRef = useRef(null);
   focusEndRef.current = () => {
@@ -228,11 +242,63 @@ const PageEditor = forwardRef(function PageEditor({ page, secret = false, onStat
     const scroller = wrap?.closest('.scroller');
     if (!scroller) return;
     const SKIP = '.cmt-rail, textarea, input, button, a, select, .tc, .ig, .media-block, .conflict-banner, .tb-popover, .suggest-popup, .folder-view';
+    // A drag that starts in the text and leaves it (into the margins or below the last line):
+    // the browser picks odd end points out there (part of a line, skipping the last paragraph,
+    // or nothing at all), so while the pointer is outside the text, set the end point ourselves.
+    const onTextDown = (e, ed) => {
+      if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest?.('table, .ig, .media-block, [contenteditable="false"], a')) return;
+      const dom = ed.view.dom;
+      const hit = ed.view.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (!hit) return;
+      const { selection } = ed.state;
+      if (!selection.empty && hit.pos >= selection.from && hit.pos <= selection.to) return; // dragging selected text
+      const anchor = hit.pos;
+      let frame = null;
+      let lastX = e.clientX;
+      let lastY = e.clientY;
+      const fix = () => {
+        frame = null;
+        if (ed.isDestroyed) return;
+        const r = dom.getBoundingClientRect();
+        const outside = lastX < r.left || lastX > r.right || lastY < r.top || lastY > r.bottom;
+        if (!outside) return;
+        let head;
+        if (lastY > r.bottom) head = TextSelection.atEnd(ed.state.doc).from;
+        else if (lastY < r.top) head = TextSelection.atStart(ed.state.doc).from;
+        else {
+          const p = ed.view.posAtCoords({ left: Math.min(Math.max(lastX, r.left + 2), r.right - 2), top: lastY });
+          if (!p) return;
+          head = p.pos;
+        }
+        const { doc } = ed.state;
+        if (anchor > doc.content.size) return;
+        const sel = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+        if (!sel.eq(ed.state.selection)) ed.view.dispatch(ed.state.tr.setSelection(sel));
+      };
+      // After the browser's own update for this move, so ours is the one that sticks.
+      const move = (ev) => {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        if (!frame) frame = requestAnimationFrame(fix);
+      };
+      const up = (ev) => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        if (frame) cancelAnimationFrame(frame);
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        requestAnimationFrame(fix);
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    };
     const onDown = (e) => {
       const ed = editorRef.current;
       if (e.button !== 0 || e.detail > 1 || !ed || ed.isDestroyed) return;
       const dom = ed.view.dom;
-      if (dom.contains(e.target) || e.target.closest?.(SKIP)) return;
+      if (dom.contains(e.target)) return onTextDown(e, ed);
+      if (e.target.closest?.(SKIP)) return;
       const inTail = !!e.target.closest?.('.page-tail');
       e.preventDefault();
       e.stopPropagation();

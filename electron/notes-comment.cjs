@@ -2,6 +2,12 @@
 // Runs with the app's own runtime (ELECTRON_RUN_AS_NODE) and talks to the running app's local server.
 'use strict';
 
+// Which vault (or loose file) the terminal's window is on, so the app answers for the right one.
+const target = () =>
+  process.env.LOCAL_NOTES_SINGLE
+    ? { 'x-file': encodeURIComponent(process.env.LOCAL_NOTES_SINGLE) }
+    : { 'x-vault': encodeURIComponent(process.env.LOCAL_NOTES_VAULT || '') };
+
 const path = require('node:path');
 
 const HELP = `notes-comment: comments on Local Notes pages (shown beside the page, never inside the Markdown).
@@ -60,7 +66,7 @@ async function call(body) {
   if (!base) fail('run this from the Local Notes terminal (LOCAL_NOTES_URL is not set).');
   let res;
   try {
-    res = await fetch(`${base}/api/comments`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    res = await fetch(`${base}/api/comments`, { method: 'POST', headers: { 'content-type': 'application/json', ...target() }, body: JSON.stringify(body) });
   } catch {
     fail('could not reach the Local Notes app. Is it still running?');
   }
@@ -74,7 +80,7 @@ async function list(page, all) {
   if (!base) fail('run this from the Local Notes terminal (LOCAL_NOTES_URL is not set).');
   let res;
   try {
-    res = await fetch(`${base}/api/comments?path=${encodeURIComponent(page)}`);
+    res = await fetch(`${base}/api/comments?path=${encodeURIComponent(page)}`, { headers: target() });
   } catch {
     fail('could not reach the Local Notes app. Is it still running?');
   }

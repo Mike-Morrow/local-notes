@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/app.js';
 import { setupSecrets } from './secrets.js';
+import { setupExport } from './export.js';
 import { setupInbox, stopInbox } from './inbox.js';
 import { cancelAllAi, setupAi } from './ai.js';
 import { killAllTerminals, setupTerminal, terminalCount } from './terminal.js';
@@ -22,16 +23,74 @@ const APP_PORT = 47474; // the desktop app's own port (the browser version uses 
 let server = null;
 let baseUrl = null;
 
-// One copy of the app at a time; launching it again just focuses the existing window.
+// One copy of the app at a time; launching it again just focuses the existing window
+// (or opens the Markdown file it was given).
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argv) => {
+    const files = mdArgs(argv);
+    if (files.length) return files.forEach(openFile);
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return createWindow();
     if (win.isMinimized()) win.restore();
     win.focus();
   });
+}
+
+// ---- opening Markdown files (Finder, "Open With", the Dock, File › Open File…) ----
+const mdArgs = (argv) => argv.slice(1).filter((a) => /\.(md|markdown)$/i.test(a) && fs.existsSync(a)).map((a) => path.resolve(a));
+const pendingFiles = []; // files macOS asked us to open before the app was ready
+app.on('open-file', (e, file) => {
+  e.preventDefault();
+  if (server) openFile(file);
+  else pendingFiles.push(file);
+});
+
+// Which vault (or loose file) a window is on, from its address: ?v=<vault folder> or ?f=<file>.
+function windowTarget(win) {
+  try {
+    const u = new URL(win.webContents.getURL());
+    return { vault: u.searchParams.get('v'), file: u.searchParams.get('f'), hash: u.hash };
+  } catch {
+    return {};
+  }
+}
+const queryOf = (win) => {
+  const t = win && !win.isDestroyed() ? windowTarget(win) : {};
+  return t.file ? `?f=${encodeURIComponent(t.file)}` : t.vault ? `?v=${encodeURIComponent(t.vault)}` : '';
+};
+// The folder a window works in: its vault, or the folder of its loose file.
+const vaultOfWindow = (win) => {
+  const t = win && !win.isDestroyed() ? windowTarget(win) : {};
+  return t.file ? path.dirname(t.file) : t.vault || server?.vault() || null;
+};
+const pageHashFor = (rel) => `#/${rel.split('/').map(encodeURIComponent).join('/')}`;
+
+// A file inside one of your vaults opens on that page in a window on that vault; any other file
+// opens on its own. A window already showing it just comes to the front.
+async function openFile(file) {
+  const abs = path.resolve(file);
+  const spot = await server.locate(abs);
+  const want = spot ? { vault: spot.root, hash: pageHashFor(spot.rel) } : { file: abs };
+  for (const w of BrowserWindow.getAllWindows()) {
+    const t = windowTarget(w);
+    const same = want.file ? t.file === want.file : t.vault === want.vault && decodeURIComponent(t.hash || '') === decodeURIComponent(want.hash);
+    if (same) {
+      if (w.isMinimized()) w.restore();
+      return w.focus();
+    }
+  }
+  createWindow({ query: want.file ? `?f=${encodeURIComponent(abs)}` : `?v=${encodeURIComponent(want.vault)}`, hash: want.hash || '', cascade: true });
+  app.addRecentDocument(abs);
+}
+async function chooseFileToOpen() {
+  const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+    title: 'Open a Markdown file',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+  });
+  if (!r.canceled) r.filePaths.forEach(openFile);
 }
 
 // ---- window size/position memory ----
@@ -73,8 +132,9 @@ const isExternal = (u) => /^(https?|mailto):/i.test(u);
  * @param {BrowserWindow} [o.tabOf] open as a native tab of this window (macOS)
  * @param {boolean} [o.background] keep the current tab focused
  * @param {boolean} [o.cascade]    offset a new window from the current one
+ * @param {string} [o.query]       which vault or file: "?v=<folder>" / "?f=<file>" (default: the opener's)
  */
-function createWindow({ hash = '', tabOf = null, background = false, cascade = false } = {}) {
+function createWindow({ hash = '', tabOf = null, background = false, cascade = false, query = null } = {}) {
   const state = loadState();
   const opts = {
     width: state.width || 1280,
@@ -94,6 +154,7 @@ function createWindow({ hash = '', tabOf = null, background = false, cascade = f
     },
   };
   const from = BrowserWindow.getFocusedWindow();
+  if (query == null) query = queryOf(tabOf || from);
   if (cascade && from) {
     const [x, y] = from.getPosition();
     Object.assign(opts, { x: x + 28, y: y + 28 });
@@ -114,16 +175,19 @@ function createWindow({ hash = '', tabOf = null, background = false, cascade = f
   // Links that want a new tab/window: our pages open in the app, web links in the browser.
   win.webContents.setWindowOpenHandler(({ url, disposition, features }) => {
     // Attachments (PDFs, documents…) open in their default Mac app, e.g. Preview.
-    if (isAppUrl(url) && new URL(url).pathname.startsWith('/vault-file/') && server?.vault()) {
-      const root = server.vault();
-      const file = path.resolve(root, decodeURIComponent(new URL(url).pathname.slice('/vault-file/'.length)));
-      if (file.startsWith(root + path.sep)) shell.openPath(file);
+    if (isAppUrl(url) && new URL(url).pathname.startsWith('/vault-file/') && vaultOfWindow(win)) {
+      const root = vaultOfWindow(win);
+      const rel = decodeURIComponent(new URL(url).pathname.slice('/vault-file/'.length));
+      const file = rel.startsWith('/') ? path.resolve(rel) : path.resolve(root, rel);
+      if (file.startsWith(root + path.sep) || rel.startsWith('/')) shell.openPath(file);
       return { action: 'deny' };
     }
     if (isAppUrl(url)) {
-      const target = new URL(url).hash;
-      if (disposition === 'new-window' || /popup/.test(features || '')) createWindow({ hash: target, cascade: true });
-      else createWindow({ hash: target, tabOf: win, background: disposition === 'background-tab' });
+      const u = new URL(url);
+      const target = u.hash;
+      const query = u.search || queryOf(win);
+      if (disposition === 'new-window' || /popup/.test(features || '')) createWindow({ hash: target, cascade: true, query });
+      else createWindow({ hash: target, tabOf: win, background: disposition === 'background-tab', query });
     } else if (isExternal(url)) {
       shell.openExternal(url);
     }
@@ -141,7 +205,7 @@ function createWindow({ hash = '', tabOf = null, background = false, cascade = f
   });
 
   for (const ev of ['resized', 'moved', 'close']) win.on(ev, () => saveState(win));
-  win.loadURL(`${baseUrl}/${hash}`);
+  win.loadURL(`${baseUrl}/${query || ''}${hash}`);
   return win;
 }
 
@@ -172,6 +236,7 @@ function contextMenuTemplate(win, params) {
   if (params.isEditable && params.selectionText?.trim()) {
     items.push({ label: 'Edit with AI…', click: () => wc.send('menu', { type: 'ai-edit', x: params.x, y: params.y }) });
     items.push({ label: 'Comment', accelerator: 'Shift+CmdOrCtrl+M', click: () => wc.send('menu', { type: 'comment', x: params.x, y: params.y }) });
+    items.push({ label: 'Add to Collapsible Section', click: () => wc.send('menu', { type: 'toggle', x: params.x, y: params.y }) });
     sep();
   }
   if (params.isEditable) {
@@ -229,10 +294,17 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Search…', accelerator: 'CmdOrCtrl+P', click: () => send('search') },
         { type: 'separator' },
+        { label: 'Open File…', accelerator: 'Shift+CmdOrCtrl+O', click: () => chooseFileToOpen() },
         { label: 'Open Vault…', accelerator: 'CmdOrCtrl+O', click: () => send('open-vault') },
+        { label: 'Pin Page to Another Vault…', click: () => send('pin-elsewhere') },
         {
           label: 'Show Vault in Finder',
-          click: () => server?.vault() && shell.openPath(server.vault()),
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow();
+            const t = win ? windowTarget(win) : {};
+            if (t.file) shell.showItemInFolder(t.file);
+            else if (vaultOfWindow(win)) shell.openPath(vaultOfWindow(win));
+          },
         },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
@@ -350,12 +422,19 @@ app.whenReady().then(async () => {
     return;
   }
   baseUrl = `http://127.0.0.1:${server.port}`;
-  setupTerminal({ getVault: () => server?.vault(), isAppUrl, getBaseUrl: () => baseUrl });
+  setupTerminal({
+    getVault: (wc) => vaultOfWindow(BrowserWindow.fromWebContents(wc)),
+    getSingleFile: (wc) => windowTarget(BrowserWindow.fromWebContents(wc)).file || null,
+    isAppUrl, getBaseUrl: () => baseUrl });
   setupSecrets({ isAppUrl });
   setupAi({ isAppUrl });
+  setupExport({ isAppUrl });
   await setupInbox({ isAppUrl, getVault: () => server?.vault() }).catch((e) => console.warn('[local-notes] email inbox not started:', e.message));
   buildMenu();
-  createWindow();
+  // Opened by double-clicking a Markdown file: show that; otherwise the usual window.
+  const files = [...pendingFiles.splice(0), ...mdArgs(process.argv)];
+  if (files.length) for (const f of files) await openFile(f);
+  else createWindow();
   app.on('activate', () => {
     if (!BrowserWindow.getAllWindows().length) createWindow();
   });
